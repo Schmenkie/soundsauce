@@ -25,26 +25,28 @@ That's the whole product as of 2026-09-15. Everything else that used to be here 
 - 2026-09-15: **"I just want a tool that gives me stems, what key, bpm, and labels for the different sections of the song."** Keep: stems, Stem Player, Calculator, Vault (with "mixes with"). Cut: the preset / recreate flow, Anatomy, Vocal Chop Kit, Notes, tags, 4-stem re-separate from the Vault, batch grab. Sections: auto-detect then edit, DJ vocabulary, shown on the Lab timeline; once stems are ready the Stem Player is the only timeline.
 - 2026-09-14: single user, local helper, password-gated GPU. No analytics. Ableton only.
 
-**Not deployed yet**: lock to tempo (Oct 26 2026) is on `main` but the live site is still `07b2be6`. It needs no new env vars; the helper side only needs `brew install rubberband` on this Mac.
+**Not deployed yet**: lock to tempo (Oct 26 2026), find a sample, the 4-pass Best separation (Nov 2 2026) and the beat-tracker `detectBPM` (Nov 3 2026, both uncommitted in the working tree — no new env vars) are local only; the live site is still `07b2be6`. It needs no new env vars; the helper side only needs `brew install rubberband` on this Mac.
 
 **Suggested next things**:
+0. **The playlist-first plan** — `docs/PLAN-playlist-first.md` (Nov 3 2026): Spencer's target BPM/key → his own playlist tracks that fit (± a few semitones) → preview → one click to stems locked to his project's tempo *and* key → `.als` with locators. Phases 0–4; start at Phase 0 (re-analyse the library with the new detector).
 1. **Section detector tuning** — it's an energy heuristic (see below). Judge it on real tracks over a week; the knobs are the band weights, the 0.2 novelty step, the p80 − 0.25 drop cut and the buildup rise threshold in `detectSections()`. Keep a few hand-labelled tracks as a fixture before tuning (the vault's `sections` with `sectionsSource: 'manual'` are exactly that).
 2. **Blob budget reality** — long tracks cost ~120–215 MB, not 55; consider not keeping the source upload.
 3. **Helper title cleanup** — YouTube titles like "Lauren (Official Visualiser) | Ministry of Sound" get through `splitArtistTitle()`; strip `| Label` suffixes and "(Official Visualiser)".
 4. **Sample finder accuracy** — key is the weak link (one in eight wrong); the octave-folded
    BPM was right on all 7 confidently-paired rows. Worth re-measuring with
    `scripts/library-check.mjs` once the whole playlist is analysed and the overlap is bigger.
-   `DETECT_BEATS` (the tempo-lock beat tracker) is more accurate than `detectBPM` if tempo ever
-   does prove to be the problem.
+   `detectBPM` is the beat tracker now (Nov 3 2026); the library's BPMs predate that, so re-analyse.
 5. **Lock to tempo from the Vault** — the button only exists in the Lab today; the Vault would have to fetch and decode a stem to beat-track it.
 6. Parked: mashup preview (Stem Player engine + playbackRate), Vault as a Camelot wheel, `.als` generation with locators from the sections.
 
 **Gotchas for whoever picks this up**
 - The Browser pane in Claude Code is a fresh profile: unlock with the `LAB_PASSWORD` from `.env.local` (POST `/api/auth`, store `{token, expiresAt}` in `localStorage.soundsauce_lab_session`). In that pane **Enter doesn't submit forms and `form_input` doesn't fire React onChange** — set the value with the native setter + an `input` event, then click buttons. Its screenshots render at quarter size; use `read_page` / `get_page_text` / `javascript_tool` for facts. Synthetic `PointerEvent`s do drive the section strip (there's a try/catch around `setPointerCapture`).
+- **Claude's built-in browser pane (Nov 3 2026)**: from the deployed site it can't reach the helper (Local Network Access is blocked and there's no permission prompt), it won't open popups even after a real click, and `soundsauce.app/api` sends no CORS headers, so a page on `localhost:7331` can't call it either. In that pane you can drive the helper only from its own origin (`/resolve`, `/jobs`); stem separation has to happen in Spencer's Chrome or on the local dev server (`npm run dev:full` → `localhost:5173`).
 - **Chrome Local Network Access**: the deployed HTTPS site reaching `http://localhost:7331` needs Chrome's per-site "local network" permission (138+). If the dot is green but the Lab says off: site info → Site settings → Local network access → Allow. Safari never allows it. The offline card explains this.
 - **DRM**: major-label SoundCloud uploads are encrypted streams; yt-dlp refuses them (correctly — don't work around it). `/resolve` derives a name from the URL slug and returns a search instead.
 - Vercel Blob is at ~711 MB / 1 GB (four vault tracks). The Vault's delete button frees space.
 - `npm run dev:full` starts a second helper that loses the fight for :7331 to the menubar one — harmless, the first one answers. An orphan can be cleared with `pkill -f remix-helper.mjs`.
+- Tempo ground truth is in the same file (`bpm`, Rekordbox grid tempo) — `node scripts/bpm-bench.mjs --out /tmp/b.json --budget 140` and re-run until done (a sandboxed shell kills background jobs, hence the resumable mode).
 - Key detection ground truth: `scripts/key-truth.json` (117 tracks, Camelot codes from Rekordbox). Re-run `node scripts/key-bench.mjs` after touching `detectKey`; the numbers to beat are in the comment above `KEY_DETECT_DEFAULTS`. Both scripts eval the worker source directly, so the worker must stay free of `import`s.
 - `useToast()` returns `{ toast }` — destructure it.
 - **AppleScript into Music**: match playlists by `persistent ID`, never by name, and read
@@ -77,7 +79,7 @@ That's the whole product as of 2026-09-15. Everything else that used to be here 
 | Icons | `lucide-react` (must stay in `package.json` deps — a missing entry broke Vercel builds in May 2026) |
 | Tempo lock | `rubberband` 4 + ffmpeg on the Mac, driven by the helper (`brew install rubberband`) |
 | Sample finder | Apple Music playlists via `osascript` → `~/Music/Remix Lab/library.json`; BPM + key computed by a resumable helper batch (yt-dlp → ffmpeg → `detect-worker.mjs`) |
-| Testing | Vitest (84 tests: DSP helpers, remix math, tempo lock, sample matching, a11y) + Playwright smoke tests (`e2e/smoke.spec.js`: routes, helper guide, sign-in dialog) |
+| Testing | Vitest (93 tests: DSP helpers, remix math, tempo lock, sample matching, a11y) + Playwright smoke tests (`e2e/smoke.spec.js`: routes, helper guide, sign-in dialog) |
 | Deploy | Vercel (`vercel build --prod && vercel deploy --prebuilt --prod`) |
 
 ## Project Structure
@@ -103,6 +105,7 @@ audio-analyzer-pro/
 │   ├── dev-api.mjs              # Local runner for api/*.js on :3001 (Vite proxies /api there)
 │   ├── key-check.mjs            # Run detectKey/detectBPM on one file
 │   ├── key-bench.mjs            # Score detectKey against key-truth.json (exact / relative / neighbour / wrong)
+│   ├── bpm-bench.mjs            # Score detectBPM / detectBeats against the Rekordbox BPMs in key-truth.json (resumable)
 │   ├── library-check.mjs        # Score the sample finder's library.json against key-truth.json (whole pipeline, strict pairing)
 │   └── key-truth.json           # 117 tracks from ~/Desktop/Mixing Mersic with Rekordbox Camelot keys
 ├── e2e/smoke.spec.js            # Playwright smoke tests (lab loads, /analyze redirect, settings, vault, calc, sample, guide, sign-in dialog)
@@ -297,7 +300,7 @@ Browser                         Vercel Blob        api/*                        
 - **Output**: always FLAC (lossless, Ableton-native, ~half of WAV — matters for the 1 GB Blob cap).
 - **Filenames**: `Artist - Title - 128bpm - Em - vocals.flac` via `buildStemFilename(meta, stemType, mode, ext)`. Instrumental is labelled `instrumental` in vocals mode.
 - **Keep**: unkept stems expire from Replicate's CDN after ~7 days (403/404 → `status='expired'`). `keepStem` re-hosts on Blob and swaps the URL. Auto for vocals mode; per-card / "Keep all" buttons otherwise.
-- **Quick tempo/key**: `Analyze.jsx` runs `detectTempoAndKey` (worker `DETECT_BPM` + `DETECT_KEY`) on the first 90 s right after decode, shown as a header chip and used for filename stamping before any full analysis. Full analysis overrides it.
+- **Quick tempo/key**: `Analyze.jsx` runs `detectTempoAndKey` (worker `DETECT_BPM` + `DETECT_KEY`) on the first 360 s right after decode, shown as a header chip and used for filename stamping before any full analysis. Full analysis overrides it.
 - `useStemSeparation` exports: `stems, stemTypes, mode, stemAudioData, blobUrl, status, progress, error, keepStatus, isProcessing, isReady, isExpired, isKeeping, separateStems(audioData, filename, {mode, quality, autoKeep, meta}), restoreStems(stems, blobUrl, mode), downloadStem, downloadAllStems, downloadStemFile(stemType, meta), downloadRemixPack(meta), keepStem(stemType, meta), keepAllStems(meta), getStemAudio, clearStems, cancelSeparation, hasStem, isStemDownloaded`.
 
 ### The Lab page (`src/pages/Analyze.jsx`)
@@ -453,10 +456,11 @@ npm run menubar         # Run the status-dot menubar app in the foreground (need
 npm run menubar:install # Install the menubar app (+ helper supervision) as a login item
 node scripts/key-check.mjs "<file>"      # Key + BPM for one file
 node scripts/key-bench.mjs [--verbose]   # Score detectKey against scripts/key-truth.json
+node scripts/bpm-bench.mjs [--verbose]   # Score detectBPM against the same file's Rekordbox BPMs
 node scripts/library-check.mjs           # Score the sample finder's library index against the same truth
 npm run build        # Production build to /dist (frontend only)
 npm run lint         # ESLint
-npm run test:run     # Vitest once (84 tests: DSP helpers, remix math, tempo lock, sample matching, a11y)
+npm run test:run     # Vitest once (93 tests: DSP helpers, remix math, tempo lock, sample matching, a11y)
 npm run test:e2e     # Playwright smoke tests (needs dev server)
 vercel build --prod && vercel deploy --prebuilt --prod   # Deploy (includes /api functions)
 ```
@@ -520,6 +524,8 @@ The product is: *paste a link → stems · key · BPM · section labels.*
 - Lock to tempo is Lab-only: the Vault's "to live" has no lock option, because beat tracking needs the audio decoded. Also no "keep the pitch" toggle in the UI, though `planTempoLock({ semitones: 0 })` supports it.
 
 ## Completed
+
+- [x] **Tempo detection fix** (Nov 3 2026) — Spencer: other sources say "Ain't That a Kick in the Head" is 132, the Lab said 130. Cause: `detectBPM` rounded an integer autocorrelation lag (10 ms hop), so it could only answer 127.7 / 130.4 / 133.3 near there, and it read most house at half time. `detectBPM` now wraps `detectBeats` (median beat gap, folded into [90, 180)). New `scripts/bpm-bench.mjs` (resumable: `--out` + `--budget`) scores against Rekordbox's BPMs already in `key-truth.json`: 26.5% → **90.6% within 0.5 BPM**. The Dean Martin FLAC now reads 132.45. Also fixed notes.txt printing BPM confidence ×100 ("2600%") and rounding a 142.86 tempo to 143. New `src/__tests__/tempoDetect.test.js` (4 tests → 93). Lint clean, build green. **Library rows analysed before today carry old-detector BPMs** — "retry"/re-run the `/sample` batch to refresh them (the octave fold made them usable, but many are ±2 BPM off).
 
 - [x] **Cleaner Best separation** (Nov 2 2026) — Spencer found the Demucs vocals on Maxo Kream "Lebron South Beach" "a little poor" (he had run 4 Stems). No official acapella exists (self-released 2013 mixtape). Best now runs htdemucs_ft with 4 shifts instead of 1; progress estimate reads the prediction's model + shifts; safety timeout 10 → 15 min; quality choice persisted; 6-stem caption and helper manual warn its vocals are the weakest; overlapping polls fixed. 5 new vitest (89), build green, lint at the 4 pre-existing errors, toggle checked in Playwright. **Not verified against Replicate itself** (no network route from the session) — the first real Best run is the test; if it errors, `shifts` is the only input that changed.
 
@@ -612,12 +618,12 @@ The `useAudioProcessor` hook implements comprehensive cleanup:
 - Hann windowing applied before transform
 - Returns magnitude spectrum (sqrt of real² + imag²)
 
-**BPM Detection**
-- Uses onset detection to find energy peaks (20ms windows)
-- Applies autocorrelation to find repeating patterns
-- Searches BPM range 60-200 with harmonic validation
-- Checks half and double tempo for accuracy
-- Returns confidence score, suggested tempo, and tempo range
+**BPM Detection** (`detectBPM`, rewritten Nov 3 2026)
+- It is `detectBeats` (the lock-to-tempo tracker: spectral-flux envelope → Ellis DP → sub-frame refine → local linear fit) reduced to one number: the **median beat-to-beat tempo, folded into [90, 180)** (`foldBpm`, `BPM_FOLD_MIN` mirrors `FOLD_MIN` in `sampleMatch.js`). Two decimals, like Rekordbox.
+- Benchmark (`node scripts/bpm-bench.mjs`, Rekordbox grid tempo from `key-truth.json`, first 360 s): **90.6% within 0.5 BPM**, 93.2% within 1.5. The old autocorrelation detector: 26.5% / 39.3% (58% even forgiving half/double time). It rounded an integer lag of a 10 ms envelope, so near 130 it could only say 127.7 / 130.4 / 133.3 — "Ain't That a Kick in the Head" (132) read 130, now 132.45.
+- Remaining misses: 5 vocal-only files (confidence < 40), one 4:3 triplet read (125 → 166.7), the rest 1–3 BPM on live/edited records. Tried and worse: the DP's global tempo, the grid's overall span, the densest 1-BPM window of gaps.
+- `confidence` is the beat-grid alignment score (0–100; full mixes 60–100, vocals < 40, a swung 1960 big-band record 12 even when the tempo is right). Also returns `drift: {min, max}`, `halfTempo`, `doubleTempo`. Returns null at confidence 0 (silence).
+- Cost: ~2.2 s per 6-minute track (was ~90 ms) — on the worker, so it only delays the chip and the first sections pass by a couple of seconds; the helper's library batch runs it on its worker thread too.
 
 **Key Detection** (`detectKey(channelData, sampleRate, options)` — options default to `KEY_DETECT_DEFAULTS`)
 - 200 × 8192-pt windows spread over the whole track; per window the 12 loudest spectral peaks between 65 Hz and 2.1 kHz (parabolic interpolation) vote for their pitch class; each window's chroma is max-normalised before averaging so loud sections don't dominate; near-silent windows are skipped

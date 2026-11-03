@@ -77,116 +77,54 @@ function computeMagnitudeSpectrum(data, windowSize) {
 // BPM Detection
 // =============================================================================
 
+// Tempo for the header chip, stem filenames, the section grid, notes.txt and the sample finder.
+//
+// It is the lock-to-tempo beat tracker (detectBeats, below) reduced to one number: the median
+// beat-to-beat tempo, folded into [BPM_FOLD_MIN, 2·BPM_FOLD_MIN) so house and hip-hop aren't
+// reported at half time. Scored against Rekordbox's grid tempo for the 117 tracks in
+// scripts/key-truth.json (`node scripts/bpm-bench.mjs`, first 360 s like the Lab):
+//
+//                         within 0.5 BPM   within 1.5   (Nov 3 2026)
+//   this                       90.6%          93.2%
+//   old autocorrelation        26.5%          39.3%       (58% even forgiving half/double time)
+//
+// The old detector autocorrelated a 10 ms energy envelope and rounded, so it could only
+// ever answer on a ladder of lags — near 130 that is 127.7 / 130.4 / 133.3 — and a 132 BPM
+// record came out as 130. It also read most house at half time (63 for 128). Of the 11
+// misses that remain, 5 are vocal-only files (confidence under 40: too few transients to
+// track — the same reason lock-to-tempo refuses a vocal stem), one is a 4:3 triplet
+// reading (125 → 166.7) and the rest are 1–3 BPM out on live or edited records.
+// Tried and not better: the DP's own global tempo (76% within 0.1 vs 87%), the overall
+// span of the grid, and the densest 1-BPM window of beat gaps.
+const BPM_FOLD_MIN = 90; // mirrors FOLD_MIN in src/utils/sampleMatch.js
+
+function foldBpm(bpm) {
+  if (!(bpm > 0)) return 0;
+  while (bpm < BPM_FOLD_MIN) bpm *= 2;
+  while (bpm >= BPM_FOLD_MIN * 2) bpm /= 2;
+  return bpm;
+}
+
 function detectBPM(channelData, sampleRate) {
-  const windowSize = Math.floor(sampleRate * 0.02);
-  const hopSize = Math.floor(windowSize / 2);
-  const numWindows = Math.floor((channelData.length - windowSize) / hopSize);
+  const tracked = detectBeats(channelData, sampleRate);
+  // confidence 0 = the grid sits on no onsets at all (silence, a sine) — there is no tempo
+  if (!tracked.bpm || tracked.beats.length < 8 || tracked.confidence === 0) return null;
 
-  if (numWindows < 10) return null;
-
-  const energy = [];
-  for (let i = 0; i < numWindows; i++) {
-    let sum = 0;
-    const start = i * hopSize;
-    for (let j = 0; j < windowSize; j++) {
-      sum += channelData[start + j] * channelData[start + j];
-    }
-    energy.push(sum / windowSize);
-  }
-
-  const onsets = [];
-  for (let i = 1; i < energy.length; i++) {
-    onsets.push(Math.max(0, energy[i] - energy[i - 1]));
-  }
-
-  const maxOnset = Math.max(...onsets);
-  if (maxOnset === 0) return null;
-  const normalizedOnsets = onsets.map(o => o / maxOnset);
-
-  const minBPM = 60;
-  const maxBPM = 200;
-  const minLag = Math.floor((60 / maxBPM) * sampleRate / hopSize);
-  const maxLag = Math.floor((60 / minBPM) * sampleRate / hopSize);
-
-  const correlations = [];
-
-  for (let lag = minLag; lag <= Math.min(maxLag, normalizedOnsets.length / 2); lag++) {
-    let correlation = 0;
-    let count = 0;
-    for (let i = 0; i < normalizedOnsets.length - lag; i++) {
-      correlation += normalizedOnsets[i] * normalizedOnsets[i + lag];
-      count++;
-    }
-    correlation /= count;
-    const bpmForLag = 60 / ((lag * hopSize) / sampleRate);
-    correlations.push({ lag, correlation, bpm: bpmForLag });
-  }
-
-  correlations.sort((a, b) => b.correlation - a.correlation);
-  const topPeaks = correlations.slice(0, 5);
-
-  if (topPeaks.length === 0) return null;
-
-  let bestCandidate = topPeaks[0];
-  let harmonicBonus = 0;
-
-  for (const peak of topPeaks) {
-    let bonus = 0;
-    const peakBPM = peak.bpm;
-
-    const doubleTempo = correlations.find(c =>
-      Math.abs(c.bpm - peakBPM * 2) < 5 && c.correlation > peak.correlation * 0.5
-    );
-    if (doubleTempo) bonus += 0.15;
-
-    const halfTempo = correlations.find(c =>
-      Math.abs(c.bpm - peakBPM / 2) < 3 && c.correlation > peak.correlation * 0.5
-    );
-    if (halfTempo) bonus += 0.15;
-
-    const nearbyCorrs = correlations.filter(c =>
-      Math.abs(c.bpm - peakBPM) > 3 && Math.abs(c.bpm - peakBPM) < 15
-    );
-    const avgNearby = nearbyCorrs.length > 0
-      ? nearbyCorrs.reduce((sum, c) => sum + c.correlation, 0) / nearbyCorrs.length
-      : 0;
-    const peakStrength = peak.correlation / (avgNearby + 0.001);
-    if (peakStrength > 2) bonus += 0.1;
-
-    if (peak.correlation + bonus > bestCandidate.correlation + harmonicBonus) {
-      bestCandidate = peak;
-      harmonicBonus = bonus;
-    }
-  }
-
-  const baseConfidence = bestCandidate.correlation;
-  const peakRatio = topPeaks.length > 1
-    ? bestCandidate.correlation / topPeaks[1].correlation
-    : 2;
-  const clarityBonus = Math.min(0.2, (peakRatio - 1) * 0.15);
-
-  const confidence = Math.min(100, Math.round(
-    (baseConfidence + harmonicBonus + clarityBonus) * 120
-  ));
-
-  const detectedBPM = Math.round(bestCandidate.bpm);
-  const halfTempoVal = Math.round(detectedBPM / 2);
-  const doubleTempoVal = Math.round(detectedBPM * 2);
-
-  let suggestedTempo = detectedBPM;
-  if (detectedBPM < 80 && doubleTempoVal >= 80 && doubleTempoVal <= 180) {
-    suggestedTempo = doubleTempoVal;
-  } else if (detectedBPM > 180 && halfTempoVal >= 80 && halfTempoVal <= 180) {
-    suggestedTempo = halfTempoVal;
-  }
+  const raw = tracked.bpm;
+  const bpm = Math.round(foldBpm(raw) * 100) / 100;
+  const scale = bpm / raw; // 1, 2 or 4 — applied to the drift range too
+  const round2 = v => Math.round(v * 100) / 100;
 
   return {
-    bpm: detectedBPM,
-    confidence,
-    halfTempo: halfTempoVal,
-    doubleTempo: doubleTempoVal,
-    suggestedTempo,
-    tempoRange: detectedBPM < 90 ? 'slow' : detectedBPM < 120 ? 'moderate' : detectedBPM < 150 ? 'upbeat' : detectedBPM < 180 ? 'fast' : 'very fast'
+    bpm,
+    // How well the beat grid sits on the onsets, 0–100. A full mix lands around 60–100;
+    // under 40 almost always means a vocal-only file and a tempo that shouldn't be trusted.
+    confidence: tracked.confidence,
+    halfTempo: round2(bpm / 2),
+    doubleTempo: round2(bpm * 2),
+    suggestedTempo: bpm,
+    drift: { min: round2(tracked.tempoRange.min * scale), max: round2(tracked.tempoRange.max * scale) },
+    tempoRange: bpm < 90 ? 'slow' : bpm < 120 ? 'moderate' : bpm < 150 ? 'upbeat' : bpm < 180 ? 'fast' : 'very fast',
   };
 }
 

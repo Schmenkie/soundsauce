@@ -168,7 +168,7 @@ export function buildPackNotes(meta, stemTypes, mode, extras = {}) {
   lines.push('');
 
   if (meta?.bpm) {
-    lines.push(`Tempo: ${Math.round(meta.bpm)} BPM${meta.bpmConfidence != null ? ` (confidence ${Math.round(meta.bpmConfidence * 100)}%)` : ''}`);
+    lines.push(`Tempo: ${Number.isInteger(meta.bpm) ? meta.bpm : Number(meta.bpm).toFixed(2)} BPM${meta.bpmConfidence != null ? ` (confidence ${Math.round(meta.bpmConfidence)})` : ''}`);
     if (meta.halfTempo || meta.doubleTempo) {
       const alts = [meta.halfTempo && `${Math.round(meta.halfTempo)}`, meta.doubleTempo && `${Math.round(meta.doubleTempo)}`].filter(Boolean);
       lines.push(`  Half/double: ${alts.join(' / ')} BPM`);
