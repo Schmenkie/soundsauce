@@ -146,11 +146,13 @@ function LibraryPanel({ library, helper, isDark, t }) {
             ))}
           </div>
 
-          {!!stats?.stale && (
+          {(!!stats?.stale || !!stats?.needSource) && (
             <p className={`font-mono text-[11px] mb-3 ${t.textMuted}`}>
-              {stats.stale} of those were measured with the old tempo detector (right 26% of the
-              time, against 91% now). They still rank — marked <span className={t.text}>~</span> —
-              and the batch redoes them after the tracks that have no numbers at all.
+              {!!stats.stale && <>{stats.stale} rows were measured with the old tempo detector
+                (right 26% of the time, against 91% now) and are marked <span className={t.text}>~</span>. </>}
+              {!!stats.needSource && <>{stats.needSource} are missing a usable link to the recording
+                they were measured from, so a preview would have to guess at the track again. </>}
+              They all still rank; the batch redoes them after the tracks that have no numbers at all.
             </p>
           )}
 

@@ -127,6 +127,36 @@ export function helperLibrary() {
 }
 
 /**
+ * Start (or look up) a 20-second preview of a track at the project's tempo and key.
+ * Costs nothing but local CPU — this is what you listen to before paying to separate.
+ * `tempoRatio` is trackBpm / projectBpm: below 1 the preview plays faster.
+ */
+export function helperStartPreview(body) {
+  return request('/preview', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  }, 20000);
+}
+
+export function helperPreviewState(id) {
+  return request(`/preview/${id}`, {}, 10000);
+}
+
+export function helperPreviewAudioUrl(id) {
+  return `${getHelperUrl()}/preview/${id}/audio`;
+}
+
+/** Overwrite a library row's key with one Spencer picked by ear. */
+export function helperSetLibraryKey(id, key, mode) {
+  return request('/library/key', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ id, key, mode }),
+  }, 15000);
+}
+
+/**
  * The Ableton sets Spencer saved most recently, newest first, each with its tempo and
  * (Live 12+) its song scale. `keyIsDefault` means C major, which is also what an
  * untouched set reports — so the Lab fills the tempo and leaves the key alone.

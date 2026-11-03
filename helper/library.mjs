@@ -81,6 +81,31 @@ export function staleFields(track) {
 export function isStale(track) {
   return !!(track.bpm && track.camelot) && staleFields(track).length > 0;
 }
+
+/** A real link to the thing we measured, not a search string dressed up as one. */
+export function usableUrl(url) {
+  if (typeof url !== 'string') return false;
+  try {
+    const u = new URL(url);
+    return !!u.protocol.startsWith('http') && !/\s/.test(url);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The batch owes every row three things: a tempo, a key, and a link to the recording
+ * it measured them from. Without the link a preview has to guess at the track again
+ * and may land on a different upload, so a row missing it is not finished.
+ */
+export function needsSource(track) {
+  return !!(track.bpm && track.camelot) && !usableUrl(track.sourceUrl);
+}
+
+/** Everything the batch would still do to this row. */
+export function outstanding(track) {
+  return staleFields(track).length > 0 || needsSource(track);
+}
 /** Anything longer than this is a DJ mix or a live set, not the track. */
 const MAX_TRACK_SECONDS = 900;
 const ANALYSIS_SAMPLE_RATE = 44100;
@@ -128,6 +153,40 @@ export function libraryFile() {
   return LIBRARY_FILE;
 }
 
+// Camelot wheel, indexed by pitch class — mirrors src/utils/remixMath.js.
+const NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
+const FLAT_TO_SHARP = { Db: 'C#', Eb: 'D#', Gb: 'F#', Ab: 'G#', Bb: 'A#' };
+const CAMELOT_MAJOR = ['8B', '3B', '10B', '5B', '12B', '7B', '2B', '9B', '4B', '11B', '6B', '1B'];
+const CAMELOT_MINOR = ['5A', '12A', '7A', '2A', '9A', '4A', '11A', '6A', '1A', '8A', '3A', '10A'];
+
+export function camelotFor(key, mode) {
+  const i = NOTE_NAMES.indexOf(FLAT_TO_SHARP[key] || key);
+  if (i < 0) return null;
+  return mode === 'minor' ? CAMELOT_MINOR[i] : CAMELOT_MAJOR[i];
+}
+
+/**
+ * Replace a row's key with one Spencer picked by ear. The detector is 65% exact, so a
+ * correction is worth more than anything a re-run would produce — `keySource: 'manual'`
+ * makes `staleFields()` leave the key alone and `commit()` refuse to overwrite it.
+ */
+export function setManualKey(id, key, mode) {
+  const camelot = camelotFor(key, mode);
+  if (!camelot) throw Object.assign(new Error('not a key'), { code: 'BAD_KEY' });
+  const index = readIndex();
+  const row = index.tracks.find(t => t.id === id);
+  if (!row) throw Object.assign(new Error('no such track'), { code: 'NOT_FOUND' });
+  Object.assign(row, {
+    key: FLAT_TO_SHARP[key] || key,
+    mode: mode === 'minor' ? 'minor' : 'major',
+    camelot,
+    confidence: 100,
+    keySource: 'manual',
+  });
+  writeIndex(index);
+  return { id, key: row.key, mode: row.mode, camelot: row.camelot, keySource: 'manual' };
+}
+
 /** Fold a tempo into one octave. Mirrors canonicalBpm() in src/utils/sampleMatch.js. */
 export function canonicalBpm(bpm, foldMin = FOLD_MIN) {
   const n = Number(bpm);
@@ -140,18 +199,20 @@ export function canonicalBpm(bpm, foldMin = FOLD_MIN) {
 
 export function indexStats(index) {
   const tracks = index.tracks || [];
-  let analysed = 0, failed = 0, pending = 0, stale = 0;
+  let analysed = 0, failed = 0, pending = 0, stale = 0, needSource = 0, redo = 0;
   for (const t of tracks) {
-    const outstanding = staleFields(t).length > 0;
     if (t.bpm && t.camelot) {
       analysed++;
-      if (outstanding) stale++;
+      if (staleFields(t).length > 0) stale++;
+      if (needsSource(t)) needSource++;
+      if (outstanding(t)) redo++;
     } else if ((t.attempts || 0) >= MAX_ATTEMPTS) failed++;
     else pending++;
   }
-  // `analysed` counts rows with usable numbers (stale ones included, since /sample still
-  // ranks them); `stale` is how many of those the batch would redo.
-  return { total: tracks.length, analysed, failed, pending, stale, todo: pending + stale };
+  // `analysed` counts rows with usable numbers (ones due a redo included, since /sample
+  // still ranks them). `stale` is an old detector, `needSource` a missing link to what
+  // was measured; a row can be both, so `redo` is the count of rows, not of reasons.
+  return { total: tracks.length, analysed, failed, pending, stale, needSource, todo: pending + redo };
 }
 
 // ---------------------------------------------------------------------------
@@ -365,6 +426,11 @@ export async function analyseTrack(track, workRoot, { signal } = {}) {
     //    throw it away, so bestaudio as-is is the cheapest thing that works.
     await runStep(YTDLP, [
       '--no-update', '--no-warnings', '--no-playlist', '--no-mtime',
+      // Without this, yt-dlp writes the video's info.json and then OVERWRITES it with
+      // the search's playlist metadata, whose `id` is the query string — which is how
+      // every row up to Nov 3 2026 ended up with a sourceUrl of
+      // "youtube.com/watch?v=The Smiths Back to the Old House".
+      '--no-write-playlist-metafiles',
       '-f', 'bestaudio/best',
       '--match-filter', `duration < ${MAX_TRACK_SECONDS}`,
       '--write-info-json',
@@ -406,11 +472,9 @@ export async function analyseTrack(track, workRoot, { signal } = {}) {
       mode: key.mode || null,
       camelot: key.camelot || null,
       confidence: key.confidence ?? null,
-      // A ytsearch1: download reports the search string as webpage_url, which is no use
-      // as a link — build the real one from the id.
-      sourceUrl: /^ytsearch/.test(info.webpage_url || '')
-        ? (info.id ? `https://www.youtube.com/watch?v=${info.id}` : null)
-        : (info.webpage_url || null),
+      sourceUrl: usableUrl(info.webpage_url)
+        ? info.webpage_url
+        : (/^[A-Za-z0-9_-]{11}$/.test(info.id || '') ? `https://www.youtube.com/watch?v=${info.id}` : null),
       sourceTitle: info.title || null,
       foundDuration: Math.round(foundDuration) || null,
       // Apple says 3:04, YouTube handed us 9:12 -> we analysed the wrong thing. Recorded
@@ -484,7 +548,7 @@ export function stopAnalysis() {
  */
 function pendingRows(index, { playlistId, retryFailed, maxAttempts = MAX_ATTEMPTS }) {
   return index.tracks
-    .filter(t => staleFields(t).length > 0)
+    .filter(t => outstanding(t))
     .filter(t => !playlistId || t.playlistIds?.includes(playlistId))
     .filter(t => retryFailed || (t.attempts || 0) < maxAttempts)
     .sort((a, b) => (isStale(a) ? 1 : 0) - (isStale(b) ? 1 : 0)

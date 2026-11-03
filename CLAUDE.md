@@ -89,7 +89,7 @@ That's the whole product as of 2026-09-15. Everything else that used to be here 
 | Icons | `lucide-react` (must stay in `package.json` deps — a missing entry broke Vercel builds in May 2026) |
 | Tempo lock | `rubberband` 4 + ffmpeg on the Mac, driven by the helper (`brew install rubberband`) |
 | Sample finder | Apple Music playlists via `osascript` → `~/Music/Remix Lab/library.json`; BPM + key computed by a resumable helper batch (yt-dlp → ffmpeg → `detect-worker.mjs`) |
-| Testing | Vitest (114 tests: DSP helpers, remix math, tempo lock, sample matching, library staleness, Live set parsing, a11y) + Playwright smoke tests (`e2e/smoke.spec.js`: routes, helper guide, sign-in dialog) |
+| Testing | Vitest (118 tests: DSP helpers, remix math, tempo lock, sample matching, library staleness, Live set parsing, a11y) + Playwright smoke tests (`e2e/smoke.spec.js`: routes, helper guide, sign-in dialog) |
 | Deploy | Vercel (`vercel build --prod && vercel deploy --prebuilt --prod`) |
 
 ## Project Structure
@@ -110,6 +110,7 @@ audio-analyzer-pro/
 │   ├── library.mjs              # Apple Music index: osascript ingest + the resumable BPM/key batch (~/Music/Remix Lab/library.json)
 │   ├── detect-worker.mjs        # detectBPM + detectKey on a worker thread, so the batch can't stall the HTTP server
 │   ├── liveSet.mjs              # Reads an .als: gunzip + the song tempo and (Live 12) the song scale
+│   ├── preview.mjs              # 20 s of a track at the project's tempo and key (yt-dlp section + rubberband), cached
 │   ├── install-launchagent.sh   # Installs the helper alone as a LaunchAgent (npm run helper:install)
 │   └── menubar/                 # rumps menubar app (status dot, supervises the helper) + install.sh (npm run menubar:install)
 ├── scripts/
@@ -148,6 +149,7 @@ audio-analyzer-pro/
 │   │   ├── useVault.js          # Vault state: cached load, serialised whole-index saves, upsertTrack/removeTrack
 │   │   ├── useLibrary.js        # Apple Music index from the helper: cached rows, sync, batch state polling
 │   │   ├── useHelper.js         # Helper availability (15s poll + focus), resolve(query), grab(url) with job progress
+│   │   ├── usePreview.js        # One preview at a time: start, poll, play, stop
 │   │   ├── useTheme.js, usePageTitle.js, useFocusTrap.js
 │   ├── pages/
 │   │   ├── Analyze.jsx          # The Lab (route "/") — import, header, sections + waveform → stems → Stem Player
@@ -158,6 +160,7 @@ audio-analyzer-pro/
 │   │   └── NotFound.jsx
 │   ├── utils/
 │   │   ├── sections.js          # SECTION_LABELS, SECTION_COLORS, barAtTime()
+│   │   ├── keyReference.js      # A soft triad for checking a key by ear (Web Audio, no files)
 │   │   ├── tempoLock.js         # Pure lock math: planTempoLock(), buildTimeMap(), mapTimeThroughLock(), bestResampleSemitones()
 │   │   ├── remixMath.js         # Pure calculator math: camelotOf, relativeKey, transposeSemitones, tempoChange, warpAdvice, compatibleTargets
 │   │   ├── sampleMatch.js       # Pure match math: canonicalBpm (octave fold), tempoDelta, keyRelation, rankSamples
@@ -242,6 +245,14 @@ cloud-only. So BPM and key are computed here, track by track.
   it is 2,300 rows of listening history and costs nothing to rebuild. Re-syncing a playlist is
   one click — new rows arrive un-analysed, analysed rows keep their numbers, rows that left the
   playlist lose their membership but stay in the index.
+- **Every row also owes a usable `sourceUrl`** (`usableUrl()` / `needsSource()` /
+  `outstanding()`). Until Nov 3 2026 every single row stored a broken one — a `ytsearch1:`
+  download makes yt-dlp write the video's `info.json` and then **overwrite it with the search's
+  playlist metadata**, whose `id` is the query, so rows read
+  `youtube.com/watch?v=The Smiths Back to the Old House`. Fixed with
+  `--no-write-playlist-metafiles`, which also restores the real title and duration. A row whose
+  link is unusable is re-analysed like one that was never done: a preview needs to fetch exactly
+  the recording the numbers came from, not whatever a fresh search turns up.
 - **Detector versions decide what is stale** (`DETECTOR_VERSIONS = { bpm: 2, key: 1 }` in
   `helper/library.mjs`). Every analysed row stores `detector: { bpm, key }`; **a row with no
   `detector` field is read as `{ bpm: 1, key: 1 }`**, so bumping a constant re-queues every
@@ -336,6 +347,27 @@ silently point the page at C major. Sets live in **`~/Downloads/Ableton/Projects
 pitching → 2 → … Clicking a row resolves, takes the best hit and grabs it in one go; if that
 upload's length is more than 10% off the library row's it hands the search to `LinkImport`
 instead of guessing.
+
+### Previews, and checking a key by ear
+
+**Separating costs GPU money; listening must not.** Every match has a play button that gives
+20 s of the track already pitched and stretched into the project, rendered on the Mac
+(`helper/preview.mjs`, `POST /preview` → `GET /preview/:id` → `GET /preview/:id/audio`):
+`yt-dlp --download-sections` pulls only that slice (~3 s), rubberband R3 does the pitch and the
+stretch (~2 s), ffmpeg writes a 128 kbps MP3. **Measured ~6–7 s cold, 15 ms cached.**
+`tempoRatio` is `trackBpm / projectBpm`, so below 1 the preview plays faster; `-F` keeps
+formants, since the point is judging a pitched vocal. The cache key is the whole request (url,
+start, seconds, semitones, ratio), it lives in `$TMPDIR/remix-lab-previews`, and it prunes to
+240 files least-recently-heard-first. Two renders at a time at most, so previews never crowd out
+the analysis batch. `/health` reports `canPreview` and the cache size. A row whose `sourceUrl`
+is unusable falls back to `ytsearch1:<artist title>`.
+
+`usePreview()` plays one at a time. While a preview plays the row offers **"does it sound like…"**
+— the detected key and its relative, each with a triad from `utils/keyReference.js` (Web Audio
+oscillators, no files) to play over the record. The key detector is 65% exact and confidence does
+not separate right from wrong, so this is the cheap catch. The tick writes the answer back via
+`POST /library/key` → `setManualKey()`: `keySource: 'manual'`, confidence 100, and from then on
+`staleFields()` skips the key and `commit()` refuses to overwrite it, so no future batch undoes it.
 
 **`rankSamples` reports the shift either way round** (`direction`): `'project'` (the default,
 what `/sample` has always shown) is how far to move *your project*; `'track'` is how far to pitch
@@ -524,7 +556,7 @@ node scripts/bpm-bench.mjs [--verbose]   # Score detectBPM against the same file
 node scripts/library-check.mjs           # Score the sample finder's library index against the same truth
 npm run build        # Production build to /dist (frontend only)
 npm run lint         # ESLint
-npm run test:run     # Vitest once (114 tests: DSP helpers, remix math, tempo lock, sample matching, library staleness, Live set parsing, a11y)
+npm run test:run     # Vitest once (118 tests: DSP helpers, remix math, tempo lock, sample matching, library staleness, Live set parsing, a11y)
 npm run test:e2e     # Playwright smoke tests (needs dev server)
 vercel build --prod && vercel deploy --prebuilt --prod   # Deploy (includes /api functions)
 ```
@@ -564,7 +596,7 @@ The product is: *paste a link → stems · key · BPM · section labels.*
 | 8 | **Lock to tempo** | ✅ | Beat-track → whole-semitone resample + time map → stems already on the grid, Warp off |
 | 9 | **Find a sample** (`/sample`) | ✅ | Apple Music playlist → BPM + key for every track → ranked against your project's tempo and key |
 | — | Removed 2026-09-15 | git | Analyzer / presets / Vital, Anatomy, Vocal Chop Kit, Notes, tags, batch grab, Gemini — `checkpoint-before-simplify` |
-| 10 | **Playlist-first Lab** (`docs/PLAN-playlist-first.md`) | Phases 0–1 ✅ | Detector versions + re-analysis; project target, Live-set import, matches in the Lab. Phase 2 (pitched preview before any GPU spend) and 3 ("make it fit my project") next |
+| 10 | **Playlist-first Lab** (`docs/PLAN-playlist-first.md`) | Phases 0–2 ✅ | Detector versions + re-analysis; project target, Live-set import, matches in the Lab; free pitched previews + key-by-ear. Phase 3 ("make it fit my project" — stems locked to the project's BPM *and* key) next, then the mashup preview left out of Phase 2 |
 | — | Later | Ideas | Section detector tuning against hand-labelled tracks, mashup preview, `.als` with locators from sections, Vault as a Camelot wheel |
 
 ## Known Issues / Debt
@@ -589,6 +621,23 @@ The product is: *paste a link → stems · key · BPM · section labels.*
 - Lock to tempo is Lab-only: the Vault's "to live" has no lock option, because beat tracking needs the audio decoded. Also no "keep the pitch" toggle in the UI, though `planTempoLock({ semitones: 0 })` supports it.
 
 ## Completed
+
+- [x] **Phase 2 — hear it before paying for it** (Nov 3 2026) — third phase of
+  `docs/PLAN-playlist-first.md`, items 1 and 3. New `helper/preview.mjs` + `POST /preview`
+  (20 s at the project's tempo and key, ~6–7 s cold and 15 ms cached, no GPU — details under
+  "Previews" above), `usePreview()`, `utils/keyReference.js`, the "does it sound like…" row and
+  `POST /library/key` → `setManualKey()`. **Found and fixed a live data bug while starting it:**
+  all 977 analysed rows had a `sourceUrl` of `watch?v=<the search string>`, because a `ytsearch1:`
+  download overwrites the video's info.json with the search's playlist metadata
+  (`--no-write-playlist-metafiles`); rows missing a usable link are now re-analysed, which is why
+  the Nov 3 batch had to restart from the top. 4 new vitest (118). Verified: a cold preview of
+  Chris Stussy "Darkness" at −1 st went fetching → pitching → playing with the key check
+  offering Cm and E♭; the cache served a repeat in 15 ms; and `POST /library/key` on a scratch
+  index turned E♭ major into D#/5B with `keySource: 'manual'`, after which `outstanding()` left
+  the row alone (bad key → "not a key", unknown id → "no such track").
+  **Not built: plan item 2**, playing the preview over a bounce of his own project. It needs the
+  clip's downbeat to align to — `detectBeats` on the 20 s preview would give it — and without
+  that it is a loop playing roughly in time, which is worse than nothing.
 
 - [x] **Phase 1 — the Lab opens on your project** (Nov 3 2026) — second phase of
   `docs/PLAN-playlist-first.md`. With nothing loaded the Lab now asks for the project's BPM and

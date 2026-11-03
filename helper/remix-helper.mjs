@@ -31,8 +31,14 @@
  *   POST /library/analyse {concurrency, limit, playlistId, retryFailed}
  *                           -> batch state        resumable BPM + key batch
  *   POST /library/analyse/stop -> { running, stopRequested }
+ *   POST /library/key {id, key, mode} -> the row, with keySource 'manual'
  *   GET  /live/recent       -> { dir, sets: [{ name, bpm, key, mode, scaleName, keyIsDefault, modifiedAt }] }
  *                              the most recently saved Ableton sets, newest first
+ *   POST /preview {url|query, start, seconds, semitones, tempoRatio} -> { id, ready }
+ *                              20 s of a track at your project's tempo and key. No GPU,
+ *                              cached by the whole request.
+ *   GET  /preview/:id       -> { status, phase, progress, error }
+ *   GET  /preview/:id/audio -> audio/mpeg
  *
  * Finished files are also copied to ~/Music/Remix Lab/Sources/ (and stems land in
  * ~/Music/Remix Lab/Stems/) so they show up in Live's browser once ~/Music/Remix Lab
@@ -47,9 +53,10 @@ import { spawn, execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import {
   listPlaylists, syncPlaylist, readIndex, matchRows, indexStats,
-  startAnalysis, stopAnalysis, analysisState, libraryFile,
+  startAnalysis, stopAnalysis, analysisState, libraryFile, setManualKey,
 } from './library.mjs';
 import { recentLiveSets, LIVE_PROJECTS_DIR } from './liveSet.mjs';
+import { startPreview, previewState, previewFile, previewReady, previewCacheInfo } from './preview.mjs';
 
 const VERSION = '0.1.0';
 const PORT = Number(process.env.REMIX_HELPER_PORT) || 7331;
@@ -463,7 +470,13 @@ async function health() {
     const out = await run(RUBBERBAND, ['--version'], { timeoutMs: 10000 });
     rubberband = (out.stdout.trim() || out.stderr.trim() || 'installed').split('\n')[0];
   } catch { /* optional — only "lock to tempo" needs it */ }
-  return { ok: !!ytdlp && ffmpeg, version: VERSION, ytdlp, ffmpeg, rubberband, canLock: !!rubberband && ffmpeg, sourcesDir: SOURCES_DIR, stemsDir: STEMS_DIR };
+  // Previews need the same rubberband as the tempo lock, so they share the flag.
+  return {
+    ok: !!ytdlp && ffmpeg, version: VERSION, ytdlp, ffmpeg, rubberband,
+    canLock: !!rubberband && ffmpeg, canPreview: !!rubberband && ffmpeg && !!ytdlp,
+    previewCache: previewCacheInfo(),
+    sourcesDir: SOURCES_DIR, stemsDir: STEMS_DIR,
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -819,12 +832,49 @@ const server = http.createServer(async (req, res) => {
       });
     }
 
+    // Hear a track at the project's tempo and key before paying to separate it.
+    if (req.method === 'POST' && p === '/preview') {
+      const body = await readBody(req);
+      try {
+        return json(res, 202, startPreview(body));
+      } catch (err) {
+        return json(res, 400, { error: err.message });
+      }
+    }
+
+    // `m` below is declared further down with `let`, so this block uses its own name.
+    const pm = p.match(/^\/preview\/([0-9a-f]{16})(\/audio)?$/);
+    if (req.method === 'GET' && pm) {
+      const id = pm[1];
+      if (!pm[2]) return json(res, 200, previewState(id));
+      if (!previewReady(id)) return json(res, 404, { error: 'Preview not ready' });
+      const filePath = previewFile(id);
+      const stat = fs.statSync(filePath);
+      res.writeHead(200, {
+        'Content-Type': 'audio/mpeg',
+        'Content-Length': stat.size,
+        'Accept-Ranges': 'none',
+        'Cache-Control': 'no-store',
+      });
+      return fs.createReadStream(filePath).pipe(res);
+    }
+
     // The Lab's "use my latest Live set" — tempo and, since Live 12, the song scale.
     if (req.method === 'GET' && p === '/live/recent') {
       const limit = Math.max(1, Math.min(24, Number(url.searchParams.get('limit')) || 8));
       const dir = url.searchParams.get('dir') || LIVE_PROJECTS_DIR;
       const sets = recentLiveSets(dir, { limit });
       return json(res, 200, { dir, sets });
+    }
+
+    // A key corrected by ear beats the detector, and the batch must never undo it.
+    if (req.method === 'POST' && p === '/library/key') {
+      const { id, key, mode } = await readBody(req);
+      try {
+        return json(res, 200, setManualKey(id, key, mode));
+      } catch (err) {
+        return json(res, err.code === 'NOT_FOUND' ? 404 : 400, { error: err.message });
+      }
     }
 
     if (req.method === 'GET' && p === '/library/playlists') {

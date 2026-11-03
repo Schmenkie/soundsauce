@@ -47,6 +47,8 @@ export const GUIDE = {
           { name: 'tempo tolerance', cost: 'free', what: 'How far off the tempo may be. ±8% is about the limit for a clean Complex Pro warp; half- and double-time readings always count.' },
           { name: 'pitch the track up to', cost: 'free', what: 'How far you will pitch the song to meet your project — the opposite of the calculator, which moves your project instead.' },
           { name: 'A match', cost: 'disk', what: 'Click it and the Lab searches, picks the best hit and grabs it in one go. If that upload is a very different length from the library track, it hands you the search results to choose from instead.' },
+          { name: 'The play button on a match', cost: 'free', what: 'Twenty seconds of that track, already pitched and stretched into your project, so you can hear whether it works before paying to separate it. About six seconds the first time and instant after that — it is all done on this Mac, nothing is uploaded and nothing is kept but a small cached MP3.' },
+          { name: 'does it sound like…', cost: 'free', what: 'Under a playing preview: the detected key and its relative, each with a chord you can play over the track. The key detector is only right two thirds of the time, so this is the cheap way to catch a wrong one. The tick saves your answer to the library for good — the analysis batch will never overwrite a key you picked by ear.' },
         ],
       },
       {
@@ -143,6 +145,7 @@ export const GUIDE = {
       { title: 'Why it has to analyse', tip: 'Apple Music stores no key and no BPM, so every track is searched, downloaded, measured and deleted. Nothing is kept — not on this Mac, not in Blob storage.' },
       { title: 'Shift my track', tip: 'The second list is tracks that fit the tempo but not the key, with how far to transpose your own project to meet them. Set it to "not at all" to hide it.' },
       { title: 'Leave it running', tip: 'The batch takes a couple of hours for a few thousand tracks. Stop it whenever — it picks up where it left off, and never re-does a track whose numbers are current.' },
+      { title: 'Hear it before you pay', tip: 'Every match has a play button: twenty seconds at your project tempo and key, rendered on this Mac for free. Separating costs GPU money, so listen first.' },
       { title: 'When a detector improves', tip: 'Every row records which version of the detectors measured it. Improve one and the older rows mark themselves "~" and queue up again on their own — no wipe, and they keep ranking in the meantime.' },
     ],
     sections: [

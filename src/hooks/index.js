@@ -8,3 +8,4 @@ export { useHelper } from './useHelper';
 export { useVault } from './useVault';
 export { useLibrary } from './useLibrary';
 export { useStemPlayer } from './useStemPlayer';
+export { usePreview } from './usePreview';
