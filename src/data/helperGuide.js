@@ -30,6 +30,8 @@ export const COST_SUMMARY = [
 export const GUIDE = {
   '/': {
     tips: [
+      { title: 'Start with your project', tip: 'Before you load anything, the Lab asks what you are making — a BPM and a key. Everything under it is tracks from your own library that already fit, closest first. The same target is used by the calculator and by Find a sample.' },
+      { title: 'Straight from Live', tip: '"Use my latest Live set" reads the tempo and key out of your most recently saved .als. A set you never gave a scale reads as C major, which is indistinguishable from the default, so in that case only the tempo is filled in.' },
       { title: 'Paste a link', tip: 'Cmd+V a YouTube or SoundCloud link anywhere on this page. The helper on your Mac turns it into a FLAC and loads it here.' },
       { title: 'Grab Vocals', tip: 'Vocals + Instrumental is the remix default — two lossless FLACs stamped with BPM and key, kept automatically.' },
       { title: 'Sections', tip: 'Intro / breakdown / buildup / drop / outro are guessed from the energy as soon as the track loads and refined once the stems land. Drag the edges or click a label if it got one wrong.' },
@@ -37,6 +39,16 @@ export const GUIDE = {
       { title: 'Keys', tip: 'Space play/pause, arrows skip 5 s, Esc clears the loop — for whichever timeline is on screen.' },
     ],
     sections: [
+      {
+        title: 'Your project',
+        items: [
+          { name: 'bpm / key / mode', cost: 'free', what: 'What you are making. Remembered, and shared with the calculator and Find a sample — set it in one place and all three agree.' },
+          { name: 'use my latest Live set', cost: 'free', what: 'Reads the tempo and the song scale out of the most recently saved .als under ~/Downloads/Ableton/Projects. The arrow next to it picks an older set. A set with no scale set reads as C major, so only its tempo is used.' },
+          { name: 'tempo tolerance', cost: 'free', what: 'How far off the tempo may be. ±8% is about the limit for a clean Complex Pro warp; half- and double-time readings always count.' },
+          { name: 'pitch the track up to', cost: 'free', what: 'How far you will pitch the song to meet your project — the opposite of the calculator, which moves your project instead.' },
+          { name: 'A match', cost: 'disk', what: 'Click it and the Lab searches, picks the best hit and grabs it in one go. If that upload is a very different length from the library track, it hands you the search results to choose from instead.' },
+        ],
+      },
       {
         title: 'Getting a track in',
         items: [

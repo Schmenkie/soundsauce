@@ -126,6 +126,15 @@ export function helperLibrary() {
   return request('/library', {}, 30000);
 }
 
+/**
+ * The Ableton sets Spencer saved most recently, newest first, each with its tempo and
+ * (Live 12+) its song scale. `keyIsDefault` means C major, which is also what an
+ * untouched set reports — so the Lab fills the tempo and leaves the key alone.
+ */
+export function helperLiveSets(limit = 8) {
+  return request(`/live/recent?limit=${encodeURIComponent(limit)}`, {}, 20000);
+}
+
 /** Every user playlist, live from Music. Slow — it counts the tracks of each one. */
 export function helperPlaylists() {
   return request('/library/playlists', {}, 180000);

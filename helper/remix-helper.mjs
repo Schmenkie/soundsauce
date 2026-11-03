@@ -31,6 +31,8 @@
  *   POST /library/analyse {concurrency, limit, playlistId, retryFailed}
  *                           -> batch state        resumable BPM + key batch
  *   POST /library/analyse/stop -> { running, stopRequested }
+ *   GET  /live/recent       -> { dir, sets: [{ name, bpm, key, mode, scaleName, keyIsDefault, modifiedAt }] }
+ *                              the most recently saved Ableton sets, newest first
  *
  * Finished files are also copied to ~/Music/Remix Lab/Sources/ (and stems land in
  * ~/Music/Remix Lab/Stems/) so they show up in Live's browser once ~/Music/Remix Lab
@@ -47,6 +49,7 @@ import {
   listPlaylists, syncPlaylist, readIndex, matchRows, indexStats,
   startAnalysis, stopAnalysis, analysisState, libraryFile,
 } from './library.mjs';
+import { recentLiveSets, LIVE_PROJECTS_DIR } from './liveSet.mjs';
 
 const VERSION = '0.1.0';
 const PORT = Number(process.env.REMIX_HELPER_PORT) || 7331;
@@ -814,6 +817,14 @@ const server = http.createServer(async (req, res) => {
         stats: indexStats(index),
         file: libraryFile(),
       });
+    }
+
+    // The Lab's "use my latest Live set" — tempo and, since Live 12, the song scale.
+    if (req.method === 'GET' && p === '/live/recent') {
+      const limit = Math.max(1, Math.min(24, Number(url.searchParams.get('limit')) || 8));
+      const dir = url.searchParams.get('dir') || LIVE_PROJECTS_DIR;
+      const sets = recentLiveSets(dir, { limit });
+      return json(res, 200, { dir, sets });
     }
 
     if (req.method === 'GET' && p === '/library/playlists') {

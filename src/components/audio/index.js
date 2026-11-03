@@ -7,3 +7,5 @@ export { LinkImport } from './LinkImport';
 export { StemPlayer } from './StemPlayer';
 export { SectionStrip } from './SectionStrip';
 export { TempoLock } from './TempoLock';
+export { ProjectTarget } from './ProjectTarget';
+export { ProjectMatches } from './ProjectMatches';

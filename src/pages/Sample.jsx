@@ -1,10 +1,11 @@
-import { useState, useMemo, useCallback } from 'react';
+import { useState, useMemo, useCallback, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { Radar, RefreshCw, Play, Square, Download, AlertTriangle, ListMusic, Music } from 'lucide-react';
 import { useHelper, useLibrary, usePageTitle } from '../hooks';
 import { useToast } from '../components/ui/Toast';
 import { displayKeyName } from '../utils/stemFiles';
 import { NOTE_NAMES, camelotOf } from '../utils/remixMath';
+import { readProjectTarget, writeProjectTarget } from '../lib/projectTarget';
 import { rankSamples, formatPercent, formatSemitones, searchQueryFor } from '../utils/sampleMatch';
 import { formatDuration } from '../lib/helper';
 
@@ -271,16 +272,22 @@ export function Sample({ theme, t }) {
   const isDark = theme === 'dark';
   const helper = useHelper();
   const library = useLibrary({ online: helper.online });
-  const [target, setTarget] = useState(() => readPrefs() || { bpm: 132, key: 'C#', mode: 'minor' });
+  // The project target is shared with the Lab and /calc — one tempo and key everywhere.
+  // How far this page is willing to search stays its own.
+  const [target, setTarget] = useState(readProjectTarget);
   const [tolerance, setTolerance] = useState(() => readPrefs()?.tolerance ?? 0.08);
   const [maxSemitones, setMaxSemitones] = useState(() => readPrefs()?.maxSemitones ?? 2);
 
   const update = useCallback((patch) => {
     setTarget(prev => {
       const next = { ...prev, ...patch };
-      try { localStorage.setItem(PREFS_KEY, JSON.stringify({ ...next, tolerance, maxSemitones })); } catch { /* ignore */ }
+      writeProjectTarget(next);
       return next;
     });
+  }, []);
+
+  useEffect(() => {
+    try { localStorage.setItem(PREFS_KEY, JSON.stringify({ tolerance, maxSemitones })); } catch { /* ignore */ }
   }, [tolerance, maxSemitones]);
 
   const results = useMemo(

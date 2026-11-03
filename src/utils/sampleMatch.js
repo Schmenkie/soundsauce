@@ -87,19 +87,25 @@ function camelotFromRow(track) {
  *   'drop-in'  tempo fits and the key already mixes — nothing to do
  *   'shift'    tempo fits, key doesn't, but moving your project by N semitones fixes it
  *
- * `semitones` is how far to move YOUR project so the track lands in key, which is the
- * direction Spencer actually works in.
+ * `semitones` is a move of the same size either way round; `direction` says whose it is:
+ *
+ *   'project' (the default, what /sample has always shown) — how far to move YOUR project
+ *             so the track lands in key. Spencer moves the project key regularly.
+ *   'track'   — how far to pitch THE TRACK to meet a project you've already committed to,
+ *             which is the playlist-first flow. Same magnitude, opposite sign.
  *
  * @param {object[]} tracks  library rows: { artist, title, bpm, camelot, confidence, ... }
  * @param {object} target    { bpm, key, mode }
  * @param {object} [options]
  * @param {number} [options.tolerancePct=0.08]   tempo tolerance, as a fraction
  * @param {number} [options.maxSemitones=2]      how far you'll move the project
+ * @param {'project'|'track'} [options.direction='project']  who gets pitched
  * @param {number} [options.limit]               cap the result length
  * @returns {object[]} ranked rows with { bucket, relation, rank, percent, semitones, lowConfidence }
  */
 export function rankSamples(tracks, target, options = {}) {
-  const { tolerancePct = 0.08, maxSemitones = 2, limit } = options;
+  const { tolerancePct = 0.08, maxSemitones = 2, direction = 'project', limit } = options;
+  const sign = direction === 'track' ? -1 : 1;
   const targetCamelot = target?.camelot || camelotOf(target);
   const targetBpm = canonicalBpm(target?.bpm);
   if (!targetCamelot || targetBpm == null) return [];
@@ -136,7 +142,10 @@ export function rankSamples(tracks, target, options = {}) {
       rank: rel?.rank ?? null,
       percent: delta.percent,
       reading: delta.reading,
-      semitones,
+      // The filtering above works on the project-direction figure; only the reported
+      // number flips, so 'track' and 'project' always return the same set of rows.
+      semitones: semitones == null ? null : sign * semitones,
+      direction,
       confidence,
       // The header chip's rule: under 60 the key gets a "~" rather than being hidden.
       lowConfidence: confidence != null && confidence < 60,

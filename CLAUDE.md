@@ -89,7 +89,7 @@ That's the whole product as of 2026-09-15. Everything else that used to be here 
 | Icons | `lucide-react` (must stay in `package.json` deps — a missing entry broke Vercel builds in May 2026) |
 | Tempo lock | `rubberband` 4 + ffmpeg on the Mac, driven by the helper (`brew install rubberband`) |
 | Sample finder | Apple Music playlists via `osascript` → `~/Music/Remix Lab/library.json`; BPM + key computed by a resumable helper batch (yt-dlp → ffmpeg → `detect-worker.mjs`) |
-| Testing | Vitest (101 tests: DSP helpers, remix math, tempo lock, sample matching, library staleness, a11y) + Playwright smoke tests (`e2e/smoke.spec.js`: routes, helper guide, sign-in dialog) |
+| Testing | Vitest (114 tests: DSP helpers, remix math, tempo lock, sample matching, library staleness, Live set parsing, a11y) + Playwright smoke tests (`e2e/smoke.spec.js`: routes, helper guide, sign-in dialog) |
 | Deploy | Vercel (`vercel build --prod && vercel deploy --prebuilt --prod`) |
 
 ## Project Structure
@@ -106,9 +106,10 @@ audio-analyzer-pro/
 │   ├── separate-stems.js        # Start Demucs prediction: mode vocals|stems4|stems6, quality best|fast, FLAC
 │   └── check-stems.js           # Poll prediction; returns whatever stem keys the mode produced
 ├── helper/
-│   ├── remix-helper.mjs         # Local yt-dlp companion (localhost:7331): /health, /resolve, /jobs, /files, POST /stems, POST /lock, /library*
+│   ├── remix-helper.mjs         # Local yt-dlp companion (localhost:7331): /health, /resolve, /jobs, /files, POST /stems, POST /lock, /library*, /live/recent
 │   ├── library.mjs              # Apple Music index: osascript ingest + the resumable BPM/key batch (~/Music/Remix Lab/library.json)
 │   ├── detect-worker.mjs        # detectBPM + detectKey on a worker thread, so the batch can't stall the HTTP server
+│   ├── liveSet.mjs              # Reads an .als: gunzip + the song tempo and (Live 12) the song scale
 │   ├── install-launchagent.sh   # Installs the helper alone as a LaunchAgent (npm run helper:install)
 │   └── menubar/                 # rumps menubar app (status dot, supervises the helper) + install.sh (npm run menubar:install)
 ├── scripts/
@@ -119,12 +120,14 @@ audio-analyzer-pro/
 │   ├── library-check.mjs        # Score the sample finder's library.json against key-truth.json (whole pipeline, strict pairing)
 │   └── key-truth.json           # 117 tracks from ~/Desktop/Mixing Mersic with Rekordbox Camelot keys
 ├── src/__tests__/libraryStale.test.js  # Detector versions: staleFields / isStale / indexStats (8 tests)
+├── src/__tests__/liveSet.test.js      # .als parsing: song scale vs clip scale, the C-major trap (9 tests)
 ├── e2e/smoke.spec.js            # Playwright smoke tests (lab loads, /analyze redirect, settings, vault, calc, sample, guide, sign-in dialog)
 ├── src/
 │   ├── lib/
 │   │   ├── helper.js            # Client for the local helper (health, resolve, jobs, file URLs, saveStems, clipboard URL sniffing)
 │   │   ├── vault.js             # Vault client: fetch/save/deleteBlobs, vaultIdFor(), Camelot + tempo compatibility, storage helpers
-│   │   └── labAuth.js           # getLabToken, labAuthHeaders, labSignIn, labVerify, labSignOut (localStorage)
+│   │   ├── labAuth.js           # getLabToken, labAuthHeaders, labSignIn, labVerify, labSignOut (localStorage)
+│   │   └── projectTarget.js     # The one project tempo + key, shared by the Lab, /calc and /sample
 │   │                            # (helper.js also carries the /library client: playlists, sync, analyse, stop)
 │   ├── contexts/AuthContext.jsx # AuthProvider/useAuth: { isSignedIn, loading, signIn, signOut }
 │   ├── components/
@@ -133,6 +136,7 @@ audio-analyzer-pro/
 │   │   ├── layout/PageLayout.jsx
 │   │   ├── audio/               # LinkImport (paste link / search / DRM fallback), AudioUploadSection (drop zone; one line once loaded),
 │   │   │                        # WaveformVisualizer, PlaybackControls, SpectrumAnalyzer (all three only until stems are ready),
+│   │   │                        # ProjectTarget ("what are you making?" + "use my latest Live set"), ProjectMatches (library rows grouped by work),
 │   │   │                        # StemSelector (mode picker → progress → stem rows), StemPlayer (arrangement map), SectionStrip (section labels),
 │   │   │                        # TempoLock (target BPM → semitone/stretch readout → locked FLACs)
 │   │   └── ui/                  # ErrorBoundary, Toast, SaucyHelper (tips + "What does this do?" manual)
@@ -301,6 +305,42 @@ re-derive):
   in the library — 49 of 541 rows, 9%. Probably an extended mix or the wrong upload.
 - Failures: 17 of 558 attempted, **3%** — YouTube 403s (transient, retried) and age-gated videos
   (`Sign in to confirm your age`), which will exhaust their three attempts and be left alone.
+
+### The project target, and reading it from Live
+
+One tempo and key for the whole app (`src/lib/projectTarget.js`), under the Calculator's old
+`localStorage['soundsauce_calc_target']` so an existing target carries over. The Lab, `/calc` and
+`/sample` all read and write it; `/sample` keeps only its own tolerance / max-shift under
+`soundsauce_sample_target`. Writes merge, because `/calc` stores a `trackId` beside it.
+
+`ProjectTarget.jsx` sits at the top of the Lab whenever nothing is loaded ("What are you
+making?"): BPM, key, mode, the Camelot code, and **"use my latest Live set"** with a dropdown of
+the last eight.
+
+**Reading an .als** (`helper/liveSet.mjs`, `GET /live/recent?limit=`): a Live set is gzipped XML.
+The tempo is `<Tempo>…<Manual Value="131.999908">` (round it for display, keep it for the lock).
+Since Live 12 the control-bar scale is in there too, as a `<ScaleInformation><Root/><Name/></…>`
+**sibling of `<Grid>` and `<InKey>`, directly under `<LiveSet>`** — there are more
+`<ScaleInformation>` blocks, one per clip, so the regex anchors on `</Grid>` rather than taking
+the first match. `Root` is a pitch class 0–11, `Name` indexes Live's scale list (0 Major,
+1 Minor — the only two any of Spencer's sets use; the rest of `SCALE_NAMES` is for display and a
+modal scale maps to the triad it is built on).
+
+**The trap: root 0 / name 0 is both "C major" and "never touched."** `keyIsDefault` marks it and
+the Lab then fills the tempo only, saying why — otherwise every set he hasn't given a scale would
+silently point the page at C major. Sets live in **`~/Downloads/Ableton/Projects/`**
+(`REMIX_LIVE_PROJECTS_DIR` overrides); `Backup` folders are skipped.
+
+`ProjectMatches.jsx` ranks the library under the target with `rankSamples(..., { direction:
+'track' })` and groups by how much work each row needs: drops straight in → 1 semitone of
+pitching → 2 → … Clicking a row resolves, takes the best hit and grabs it in one go; if that
+upload's length is more than 10% off the library row's it hands the search to `LinkImport`
+instead of guessing.
+
+**`rankSamples` reports the shift either way round** (`direction`): `'project'` (the default,
+what `/sample` has always shown) is how far to move *your project*; `'track'` is how far to pitch
+*the song* to meet a project you've already committed to. Same magnitude, opposite sign, same
+rows in the same order — only the reported number flips.
 
 ### Stem separation pipeline
 
@@ -484,7 +524,7 @@ node scripts/bpm-bench.mjs [--verbose]   # Score detectBPM against the same file
 node scripts/library-check.mjs           # Score the sample finder's library index against the same truth
 npm run build        # Production build to /dist (frontend only)
 npm run lint         # ESLint
-npm run test:run     # Vitest once (101 tests: DSP helpers, remix math, tempo lock, sample matching, library staleness, a11y)
+npm run test:run     # Vitest once (114 tests: DSP helpers, remix math, tempo lock, sample matching, library staleness, Live set parsing, a11y)
 npm run test:e2e     # Playwright smoke tests (needs dev server)
 vercel build --prod && vercel deploy --prebuilt --prod   # Deploy (includes /api functions)
 ```
@@ -524,6 +564,7 @@ The product is: *paste a link → stems · key · BPM · section labels.*
 | 8 | **Lock to tempo** | ✅ | Beat-track → whole-semitone resample + time map → stems already on the grid, Warp off |
 | 9 | **Find a sample** (`/sample`) | ✅ | Apple Music playlist → BPM + key for every track → ranked against your project's tempo and key |
 | — | Removed 2026-09-15 | git | Analyzer / presets / Vital, Anatomy, Vocal Chop Kit, Notes, tags, batch grab, Gemini — `checkpoint-before-simplify` |
+| 10 | **Playlist-first Lab** (`docs/PLAN-playlist-first.md`) | Phases 0–1 ✅ | Detector versions + re-analysis; project target, Live-set import, matches in the Lab. Phase 2 (pitched preview before any GPU spend) and 3 ("make it fit my project") next |
 | — | Later | Ideas | Section detector tuning against hand-labelled tracks, mashup preview, `.als` with locators from sections, Vault as a Camelot wheel |
 
 ## Known Issues / Debt
@@ -548,6 +589,20 @@ The product is: *paste a link → stems · key · BPM · section labels.*
 - Lock to tempo is Lab-only: the Vault's "to live" has no lock option, because beat tracking needs the audio decoded. Also no "keep the pitch" toggle in the UI, though `planTempoLock({ semitones: 0 })` supports it.
 
 ## Completed
+
+- [x] **Phase 1 — the Lab opens on your project** (Nov 3 2026) — second phase of
+  `docs/PLAN-playlist-first.md`. With nothing loaded the Lab now asks for the project's BPM and
+  key and lists the library tracks that fit, grouped by how much pitching each needs; one click
+  grabs one. New `helper/liveSet.mjs` + `GET /live/recent` (the .als format and its C-major trap
+  are under "The project target" above), `src/lib/projectTarget.js` (one target shared by the
+  Lab, `/calc` and `/sample`), `ProjectTarget.jsx`, `ProjectMatches.jsx`, and a `direction`
+  option on `rankSamples()` so the shift can be reported against the track instead of the
+  project. 13 new vitest (114). Verified in the browser end to end: "use my latest Live set" on
+  a set with no scale filled the tempo and explained why it left the key; picking "Oct 26th"
+  gave 132 BPM / B minor / 10A and 157 matches (58 drop-in, 47 at one semitone, 52 at two); the
+  target carried over to `/sample`; and one click on a row grabbed Lamb — overkill into the Lab
+  and into `~/Music/Remix Lab/Sources/`. **Not exercised live:** the >10% length-mismatch
+  fallback to the results list (it needs a bad YouTube hit to turn up).
 
 - [x] **Phase 0 — detector versions + library re-analysis** (Nov 3 2026) — first phase of
   `docs/PLAN-playlist-first.md`. The 541 rows analysed on Oct 27 all carried old-detector BPMs

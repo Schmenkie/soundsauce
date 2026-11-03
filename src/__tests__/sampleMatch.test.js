@@ -244,3 +244,49 @@ describe('formatting', () => {
     expect(searchQueryFor({})).toBe('');
   });
 });
+
+describe('which way the pitch goes', () => {
+  // Against 8A (A minor): 8A is the same key and 9A is +1 on the wheel, so both drop
+  // in. 10A (B minor) is neither, and two semitones of project move reaches it.
+  const library = [
+    { artist: 'A', title: 'same key', bpm: 128, camelot: '8A', confidence: 90 },
+    { artist: 'B', title: 'neighbour', bpm: 128, camelot: '9A', confidence: 90 },
+    { artist: 'C', title: 'needs two', bpm: 128, camelot: '10A', confidence: 90 },
+  ];
+  const target = { bpm: 128, key: 'A', mode: 'minor' };
+  const byTitle = (rows, title) => rows.find(r => r.title === title);
+
+  it('defaults to moving the project, as /sample has always shown', () => {
+    const rows = rankSamples(library, target, { maxSemitones: 2 });
+    const shift = byTitle(rows, 'needs two');
+    expect(shift.bucket).toBe('shift');
+    expect(shift.direction).toBe('project');
+    expect(shift.semitones).toBe(2);
+  });
+
+  it("'track' reports the same move against the song instead", () => {
+    const rows = rankSamples(library, target, { maxSemitones: 2, direction: 'track' });
+    const shift = byTitle(rows, 'needs two');
+    expect(shift.direction).toBe('track');
+    expect(shift.semitones).toBe(-2);
+  });
+
+  it('returns the same rows in the same order either way', () => {
+    const asProject = rankSamples(library, target, { maxSemitones: 2 });
+    const asTrack = rankSamples(library, target, { maxSemitones: 2, direction: 'track' });
+    expect(asTrack.map(r => r.title)).toEqual(asProject.map(r => r.title));
+    expect(asTrack.map(r => r.bucket)).toEqual(asProject.map(r => r.bucket));
+    asProject.forEach((row, i) => {
+      if (row.semitones) expect(asTrack[i].semitones).toBe(-row.semitones);
+    });
+  });
+
+  it('flips a drop-in that happens to carry a shift figure too', () => {
+    // 9A mixes as it stands, but it is still five semitones away.
+    const asProject = byTitle(rankSamples(library, target, {}), 'neighbour');
+    const asTrack = byTitle(rankSamples(library, target, { direction: 'track' }), 'neighbour');
+    expect(asProject.bucket).toBe('drop-in');
+    expect(asProject.semitones).toBe(-5);
+    expect(asTrack.semitones).toBe(5);
+  });
+});

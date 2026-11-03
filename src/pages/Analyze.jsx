@@ -1,7 +1,7 @@
 import React, { useState, useRef, useEffect, useCallback } from 'react';
 
 // Hooks
-import { useAudioProcessor, useStemSeparation, usePageTitle, useHelper, useVault, useStemPlayer } from '../hooks';
+import { useAudioProcessor, useStemSeparation, usePageTitle, useHelper, useVault, useStemPlayer, useLibrary } from '../hooks';
 import { useSearchParams } from 'react-router-dom';
 import { vaultIdFor } from '../lib/vault';
 import { useAuth } from '../contexts/AuthContext';
@@ -9,12 +9,15 @@ import { useAuth } from '../contexts/AuthContext';
 // Components
 import { useToast } from '../components/ui/Toast';
 import { LabSignIn } from '../components/auth';
-import { SpectrumAnalyzer, PlaybackControls, WaveformVisualizer, AudioUploadSection, StemSelector, StemPlayer, SectionStrip, LinkImport, TempoLock } from '../components/audio';
+import { SpectrumAnalyzer, PlaybackControls, WaveformVisualizer, AudioUploadSection, StemSelector, StemPlayer, SectionStrip, LinkImport, TempoLock, ProjectTarget, ProjectMatches } from '../components/audio';
 import { Music, Loader2, AlertTriangle, UploadCloud, Download } from 'lucide-react';
 
 // Utils
 import { displayKeyName } from '../utils/stemFiles';
 import { saveBlob, mimeForExt, saveStemsToLive, lockStemsToLive } from '../utils/remixPack';
+import { readProjectTarget, writeProjectTarget } from '../lib/projectTarget';
+import { searchQueryFor } from '../utils/sampleMatch';
+import { formatDuration } from '../lib/helper';
 
 const ALLOWED_EXTENSIONS = ['wav', 'mp3', 'm4a', 'flac'];
 const ALLOWED_MIME_TYPES = ['audio/wav', 'audio/x-wav', 'audio/wave', 'audio/mpeg', 'audio/mp3', 'audio/mp4', 'audio/x-m4a', 'audio/flac', 'audio/x-flac'];
@@ -83,6 +86,10 @@ export function Analyze({ theme, t }) {
 
   const helper = useHelper();
   const vault = useVault();
+  const library = useLibrary({ online: helper.online });
+  // The project you're making: shared with /calc and /sample through one localStorage key.
+  const [projectTarget, setProjectTarget] = useState(readProjectTarget);
+  const [picking, setPicking] = useState(null);
   const [searchParams, setSearchParams] = useSearchParams();
   // /?find=<artist title> — the sample finder hands the import box a search
   const findQuery = searchParams.get('find');
@@ -323,6 +330,53 @@ export function Analyze({ theme, t }) {
       : `Loaded ${meta.artist ? `${meta.artist} — ` : ''}${meta.title}`);
   };
 
+  // handleImported is rebuilt every render; the pick handler reads it through a ref so
+  // it isn't rebuilt too (the same trick as audioRef above).
+  const handleImportedRef = useRef(handleImported);
+  handleImportedRef.current = handleImported;
+
+  const handleTargetChange = useCallback((next) => {
+    setProjectTarget(next);
+    writeProjectTarget({ bpm: next.bpm, key: next.key, mode: next.mode });
+  }, []);
+
+  /**
+   * Clicking a match goes straight to the grab — one search, best hit, download — so
+   * the common case is a single click. The exception is a first hit whose length is
+   * well off the library track's: that is usually an extended mix or the wrong upload,
+   * so the search is handed to the import box instead and he picks.
+   */
+  const handlePickMatch = useCallback(async (row) => {
+    const rowId = row.id || `${row.artist}-${row.title}`;
+    const query = searchQueryFor(row);
+    setPicking(rowId);
+    try {
+      const results = await helper.resolve(query);
+      const hit = (results || []).find(r => !r.isPlaylist);
+      if (!hit) {
+        toast.error(`Nothing found for ${query}`);
+        return;
+      }
+      const lengthsDiffer = row.duration && hit.duration
+        && Math.abs(hit.duration - row.duration) / row.duration > 0.10;
+      if (lengthsDiffer) {
+        setSearchParams((prev) => {
+          const next = new URLSearchParams(prev);
+          next.set('find', query);
+          return next;
+        }, { replace: true });
+        toast(`That upload is ${formatDuration(hit.duration)} against ${formatDuration(row.duration)} in your library — pick the right one.`);
+        return;
+      }
+      const { arrayBuffer, meta } = await helper.grab(hit.url);
+      handleImportedRef.current({ arrayBuffer, meta });
+    } catch (err) {
+      toast.error(err.message || 'Could not grab that track');
+    } finally {
+      setPicking(null);
+    }
+  }, [helper, toast, setSearchParams]);
+
   // Metadata for stamped stem filenames + Remix Pack notes
   const stemMeta = React.useMemo(() => {
     const bpmInfo = trackInfo?.bpm || null;
@@ -530,6 +584,28 @@ export function Analyze({ theme, t }) {
             <Loader2 className="w-4 h-4 animate-spin text-ember-500" />
             restoring {restoringTrack.artist ? `${restoringTrack.artist} — ` : ''}{restoringTrack.title} from the vault…
           </div>
+        )}
+
+        {/* What you're making, and what in your library fits it — before anything is loaded */}
+        {!audioFileData && (
+          <>
+            <ProjectTarget
+              target={projectTarget}
+              onChange={handleTargetChange}
+              helperOnline={helper.online}
+              theme={theme}
+              t={t}
+            />
+            <ProjectMatches
+              target={projectTarget}
+              tracks={library.tracks}
+              loading={library.loading}
+              onPick={handlePickMatch}
+              picking={picking}
+              theme={theme}
+              t={t}
+            />
+          </>
         )}
 
         {/* Paste a link / search — via the local helper */}
