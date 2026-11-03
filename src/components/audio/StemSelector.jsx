@@ -3,7 +3,7 @@ import {
   Download, Loader2, Scissors, X, Check, Mic, Disc, Activity, Piano,
   Guitar, Layers, Cloud, CloudOff, Package, RotateCcw, FolderInput
 } from 'lucide-react';
-import { SEPARATION_MODES, getStemLabel } from '../../utils/stemFiles';
+import { SEPARATION_MODES, QUALITY_OPTIONS, effectiveQuality, qualityCaption, getStemLabel } from '../../utils/stemFiles';
 import { stemColor } from '../../utils/spectrum';
 
 /**
@@ -19,6 +19,17 @@ const STEM_ICONS = {
   other: Layers,
 };
 
+const QUALITY_STORAGE_KEY = 'soundsauce_stem_quality';
+
+function readStoredQuality() {
+  try {
+    const stored = localStorage.getItem(QUALITY_STORAGE_KEY);
+    return QUALITY_OPTIONS.some(q => q.id === stored) ? stored : 'best';
+  } catch {
+    return 'best';
+  }
+}
+
 /**
  * Progress bar component for separation status
  */
@@ -28,9 +39,9 @@ function SeparationProgress({ progress, status, mode, quality, theme }) {
     processing: mode === 'vocals' ? 'Isolating vocals...' : 'Separating stems...',
     downloading: 'Downloading stems...',
   };
-  // Measured: htdemucs_ft on a 2:40 track finished in ~35s on Replicate's GPU (plus upload + cold start)
+  // Measured: htdemucs_ft, one pass, 2:40 track = ~35s on Replicate's GPU. Best runs 4 passes.
   const eta = quality === 'best' && mode !== 'stems6'
-    ? 'Fine-tuned model — usually 1-2 minutes including upload'
+    ? 'Fine-tuned model, 4 passes averaged — usually 2-4 minutes'
     : 'Usually under a minute including upload';
 
   return (
@@ -204,7 +215,12 @@ export function StemSelector({
   t
 }) {
   const [pickedMode, setPickedMode] = useState('vocals');
-  const [quality, setQuality] = useState('best');
+  const [quality, setQualityState] = useState(readStoredQuality);
+  const setQuality = (q) => {
+    setQualityState(q);
+    try { localStorage.setItem(QUALITY_STORAGE_KEY, q); } catch { /* private mode */ }
+  };
+  const runQuality = effectiveQuality(quality, pickedMode);
   const [isPacking, setIsPacking] = useState(false);
   const [isSavingToLive, setIsSavingToLive] = useState(false);
 
@@ -264,11 +280,8 @@ export function StemSelector({
           <div className="flex items-center gap-2 text-xs">
             <span className={t.textMuted}>Quality</span>
             <div className={`inline-flex rounded-md overflow-hidden border ${theme === 'dark' ? 'border-[#1C2027]' : 'border-[#D9DDE3]'}`} role="radiogroup" aria-label="Separation quality">
-              {[
-                { id: 'best', label: 'Best' },
-                { id: 'fast', label: 'Fast' },
-              ].map(q => {
-                const active = quality === q.id;
+              {QUALITY_OPTIONS.map(q => {
+                const active = runQuality === q.id;
                 const disabled = pickedMode === 'stems6';
                 return (
                   <button
@@ -290,12 +303,12 @@ export function StemSelector({
               })}
             </div>
             <span className={t.textMuted}>
-              {pickedMode === 'stems6' ? 'htdemucs_6s' : quality === 'best' ? 'htdemucs_ft · cleanest' : 'htdemucs · quicker'}
+              {qualityCaption(runQuality, pickedMode)}
             </span>
           </div>
 
           <button
-            onClick={() => onSeparate({ mode: pickedMode, quality })}
+            onClick={() => onSeparate({ mode: pickedMode, quality: runQuality })}
             disabled={!hasAudio}
             className={`px-4 py-2 font-medium text-sm rounded-md transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2 ${
               theme === 'dark'
@@ -343,7 +356,7 @@ export function StemSelector({
           </button>
         </div>
 
-        <SeparationProgress progress={separationProgress} status={separationStatus} mode={pickedMode} quality={quality} theme={theme} />
+        <SeparationProgress progress={separationProgress} status={separationStatus} mode={pickedMode} quality={runQuality} theme={theme} />
       </div>
     );
   }

@@ -62,8 +62,8 @@ export const GUIDE = {
         title: 'Separating',
         items: [
           { name: 'Vocals + Instrumental', cost: 'gpu', what: 'Two stems. Both are auto-kept to Blob so the vault entry never expires. This is the one to use for remixing.' },
-          { name: '4 stems / 6 stems', cost: 'gpu', what: 'Vocals / drums / bass / other (+ guitar, piano). Stems are NOT auto-kept — they live on Replicate for ~7 days unless you press Keep.' },
-          { name: 'Best / Fast', cost: 'gpu', what: 'Best = htdemucs_ft (cleaner, ~1–2 min). Fast = htdemucs (~1 min). Same price ballpark.' },
+          { name: '4 stems / 6 stems', cost: 'gpu', what: 'Vocals / drums / bass / other (+ guitar, piano). Stems are NOT auto-kept — they live on Replicate for ~7 days unless you press Keep. For the acapella, Vocals + Instrumental is the one; 6 stems has the weakest vocals.' },
+          { name: 'Best / Fast', cost: 'gpu', what: 'Best = htdemucs_ft run 4 times on shifted copies and averaged — less bleed and fewer watery artefacts, ~2–4 min, a few cents. Fast = htdemucs, one pass (~1 min). Your choice is remembered.' },
           { name: 'Grab Vocals / Separate', cost: 'gpu', what: 'Uploads the source to Blob, runs Demucs, polls until done. Needs the lab unlocked.' },
         ],
       },

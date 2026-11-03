@@ -69,7 +69,7 @@ That's the whole product as of 2026-09-15. Everything else that used to be here 
 | Styling | Tailwind CSS 4 — **Signal Deck** theme in `src/index.css` `@theme` (not `tailwind.config.js`); colour system in `src/utils/spectrum.js` |
 | Audio | Web Audio API + Web Worker DSP (`src/workers/audio.worker.js`: BPM, key, sections, waveform data/colours — 750 lines) |
 | Track import | **Local helper** (`helper/remix-helper.mjs`, yt-dlp + ffmpeg on the Mac, `localhost:7331`) — paste a YouTube/SoundCloud link, a playlist, or search by name → FLAC + metadata; also writes stems into Live's browser. `helper/menubar/` is a Python `rumps` status-dot app that supervises it |
-| Stem separation | Demucs on Replicate (`cjwbw/demucs`, models `htdemucs_ft` / `htdemucs` / `htdemucs_6s`), FLAC output |
+| Stem separation | Demucs on Replicate (`cjwbw/demucs`, models `htdemucs_ft` / `htdemucs` / `htdemucs_6s`), FLAC output; Best = 4 shifts |
 | Storage | Vercel Blob (source uploads + kept stems). ~1 GB on Hobby |
 | Auth | Single lab password → HMAC session token (`api/_auth.js`). No Supabase, no accounts |
 | Zip | `fflate` (Remix Pack) |
@@ -291,7 +291,9 @@ Browser                         Vercel Blob        api/*                        
 ```
 
 - **Modes** (`SEPARATION_MODES` in `utils/stemFiles.js` and `api/separate-stems.js`): `vocals` (two-stem, `stem: 'vocals'`, output `{ vocals, other }` where `other` = instrumental), `stems4`, `stems6` (guitar + piano, `htdemucs_6s` only).
-- **Quality**: `best` = `htdemucs_ft` (fine-tuned, ~2–4 min), `fast` = `htdemucs` (~1 min). 6-stem has one model.
+- **Quality**: `best` = `htdemucs_ft` with **`shifts: 4`** (`SHIFTS` in `separate-stems.js`: four passes on randomly time-shifted copies, averaged — the Demucs README's "shift trick", ~0.2 dB SDR, audibly less watery and less hat/808 bleed on a vocal; GPU time ×4, so ~2–4 min and a few cents), `fast` = `htdemucs`, one pass (~1 min). 6-stem has one model and always runs as Best. The choice persists in `localStorage['soundsauce_stem_quality']`; `QUALITY_OPTIONS` / `effectiveQuality()` / `qualityCaption()` live in `utils/stemFiles.js`. `check-stems` estimates progress from the prediction's own echoed `input` (`expectedSeconds()`: 25 s + 40 s per htdemucs_ft pass, 12 s per htdemucs pass); the client's safety timeout is 15 min.
+- **Better-than-Demucs vocals were looked at and parked (Nov 2 2026)**: the RoFormer models (BS-/Mel-Band RoFormer, ~2–3 dB SDR better on vocals) can't run on this Intel Mac (`audio-separator` needs torch ≥ 2.3 — no x86_64 macOS wheels), aren't maintained on Replicate, and the one hosted API (mvsep.com) needs an account Spencer didn't want. A working MVSep client was written and then removed — if that changes, it was a ~150-line `api/_mvsep.js` (sep_type 40, `files[].url/download`) plus an `mv_` prefix branch in `check-stems` that re-hosted the FLACs on Blob.
+- `pollStatus` skips while a poll is still in flight (the 2 s interval used to stack requests on a slow network).
 - **Output**: always FLAC (lossless, Ableton-native, ~half of WAV — matters for the 1 GB Blob cap).
 - **Filenames**: `Artist - Title - 128bpm - Em - vocals.flac` via `buildStemFilename(meta, stemType, mode, ext)`. Instrumental is labelled `instrumental` in vocals mode.
 - **Keep**: unkept stems expire from Replicate's CDN after ~7 days (403/404 → `status='expired'`). `keepStem` re-hosts on Blob and swaps the URL. Auto for vocals mode; per-card / "Keep all" buttons otherwise.
@@ -518,6 +520,8 @@ The product is: *paste a link → stems · key · BPM · section labels.*
 - Lock to tempo is Lab-only: the Vault's "to live" has no lock option, because beat tracking needs the audio decoded. Also no "keep the pitch" toggle in the UI, though `planTempoLock({ semitones: 0 })` supports it.
 
 ## Completed
+
+- [x] **Cleaner Best separation** (Nov 2 2026) — Spencer found the Demucs vocals on Maxo Kream "Lebron South Beach" "a little poor" (he had run 4 Stems). No official acapella exists (self-released 2013 mixtape). Best now runs htdemucs_ft with 4 shifts instead of 1; progress estimate reads the prediction's model + shifts; safety timeout 10 → 15 min; quality choice persisted; 6-stem caption and helper manual warn its vocals are the weakest; overlapping polls fixed. 5 new vitest (89), build green, lint at the 4 pre-existing errors, toggle checked in Playwright. **Not verified against Replicate itself** (no network route from the session) — the first real Best run is the test; if it errors, `shifts` is the only input that changed.
 
 - [x] **Find a sample** (Oct 27 2026) — "type a BPM and a key, get songs from my own library
   that are close in both, so I can sample their vocals": Rekordbox's related-tracks against

@@ -104,6 +104,10 @@ export function useStemSeparation() {
   // Polling interval ref
   const pollIntervalRef = useRef(null);
 
+  // A poll still waiting for its response. The interval fires every 2s regardless, so on a
+  // slow network polls could stack up and finish out of order.
+  const pollInFlightRef = useRef(false);
+
   // Safety timeout ref (fire-and-forget prevention)
   const safetyTimeoutRef = useRef(null);
 
@@ -241,7 +245,8 @@ export function useStemSeparation() {
    * Poll for prediction status
    */
   const pollStatus = useCallback(async () => {
-    if (!predictionIdRef.current) return;
+    if (!predictionIdRef.current || pollInFlightRef.current) return;
+    pollInFlightRef.current = true;
 
     try {
       const token = predictionTokenRef.current || '';
@@ -290,6 +295,8 @@ export function useStemSeparation() {
     } catch (err) {
       console.error('Polling error:', err);
       // Don't stop polling on transient errors, just log
+    } finally {
+      pollInFlightRef.current = false;
     }
   }, [stopPolling, keepAllStems]);
 
@@ -418,7 +425,8 @@ export function useStemSeparation() {
       // Also poll immediately
       setTimeout(pollStatus, 500);
 
-      // Safety timeout: 10 minutes. htdemucs_ft on a long track can take 3-5 min.
+      // Safety timeout: 15 minutes. Best (htdemucs_ft × 4 shifts) on a 6-minute extended mix
+      // is ~6 min of GPU plus cold start.
       safetyTimeoutRef.current = setTimeout(() => {
         safetyTimeoutRef.current = null;
         if (pollIntervalRef.current) {
@@ -427,7 +435,7 @@ export function useStemSeparation() {
           setError('Stem separation timed out. The process may still be running — try refreshing the page.');
           setStatus('error');
         }
-      }, 600000);
+      }, 15 * 60 * 1000);
 
       return true;
     } catch (err) {

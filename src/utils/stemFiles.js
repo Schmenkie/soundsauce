@@ -33,6 +33,25 @@ export const SEPARATION_MODES = [
   },
 ];
 
+/** Quality choices, in display order (Demucs on Replicate — see api/separate-stems.js). */
+export const QUALITY_OPTIONS = [
+  { id: 'best', label: 'Best' },
+  { id: 'fast', label: 'Fast' },
+];
+
+/** The quality that will actually run: 6-stem has one model and always runs it as Best. */
+export function effectiveQuality(quality, mode) {
+  if (mode === 'stems6') return 'best';
+  return QUALITY_OPTIONS.some(q => q.id === quality) ? quality : 'best';
+}
+
+/** One-line description of the model a quality + mode will use. */
+export function qualityCaption(quality, mode) {
+  if (mode === 'stems6') return 'htdemucs_6s · weakest vocals — use Vocals + Instrumental for the acapella';
+  if (quality === 'best') return 'htdemucs_ft × 4 passes · cleanest';
+  return 'htdemucs · one pass, quicker';
+}
+
 /** Human label for a stem key. In two-stem mode `other` is the instrumental. */
 export function getStemLabel(stemType, mode = 'stems4') {
   if (mode === 'vocals' && stemType === 'other') return 'Instrumental';

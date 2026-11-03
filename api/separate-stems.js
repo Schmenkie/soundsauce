@@ -16,7 +16,7 @@
  * @param {object} req.body - Request body
  * @param {string} req.body.audioUrl - Public URL of audio file (from Vercel Blob)
  * @param {string} [req.body.mode='vocals'] - 'vocals' | 'stems4' | 'stems6'
- * @param {string} [req.body.quality='best'] - 'best' (htdemucs_ft, slower) | 'fast' (htdemucs)
+ * @param {string} [req.body.quality='best'] - 'best' (htdemucs_ft × 4 shifts, slower) | 'fast' (htdemucs, one pass)
  * @param {object} res - Vercel response object
  * @returns {{ predictionId: string, token: string, mode: string, status: string, createdAt: string }} On success
  * @returns {{ error: string }} On failure (400/401/500)
@@ -45,6 +45,13 @@ const SEPARATION_MODES = {
 };
 
 const OUTPUT_FORMAT = 'flac';
+
+// Demucs "shift trick": run the model on N randomly time-shifted copies of the track and
+// average them. The Demucs README credits it with ~0.2 dB SDR and it audibly smooths the
+// "watery" artefacts and hat/808 bleed on a vocal. GPU time scales linearly with N, so it's
+// only spent on Best: htdemucs_ft at 4 shifts is ~2-4 min on Replicate's T4, a few cents.
+// Fast stays a single pass. (The paper used 10; past ~4 the gain flattens out.)
+export const SHIFTS = { best: 4, fast: 1 };
 
 export default async function handler(req, res) {
   // Only allow POST requests
@@ -75,7 +82,8 @@ export default async function handler(req, res) {
     if (!modeConfig) {
       return res.status(400).json({ error: `Invalid mode. Use one of: ${Object.keys(SEPARATION_MODES).join(', ')}` });
     }
-    const modelName = quality === 'fast' ? modeConfig.fast : modeConfig.best;
+    const tier = quality === 'fast' ? 'fast' : 'best';
+    const modelName = modeConfig[tier];
 
     // Validate URL format
     try {
@@ -95,7 +103,7 @@ export default async function handler(req, res) {
       audio: audioUrl,
       model_name: modelName,
       output_format: OUTPUT_FORMAT,
-      shifts: 1,
+      shifts: SHIFTS[tier],
       overlap: 0.25,
       clip_mode: 'rescale',
     };

@@ -21,6 +21,17 @@ const PREDICTION_ID_REGEX = /^[a-z0-9]{20,40}$/;
 // Every stem key the Demucs predictor can emit across all models/modes
 const STEM_KEYS = ['vocals', 'drums', 'bass', 'guitar', 'piano', 'other'];
 
+/**
+ * How long a prediction should take, from its own input (Replicate echoes it back).
+ * Measured: htdemucs_ft, one pass, 2:40 track = ~35 s predict time; htdemucs is ~4x quicker;
+ * every extra shift is another full pass. Plus ~25 s of queue / cold start / upload.
+ */
+export function expectedSeconds(input = {}) {
+  const perPass = input.model_name === 'htdemucs_ft' ? 40 : 12;
+  const shifts = Math.max(1, Number(input.shifts) || 1);
+  return 25 + perPass * shifts;
+}
+
 export default async function handler(req, res) {
   // Only allow GET requests
   if (req.method !== 'GET') {
@@ -92,14 +103,12 @@ export default async function handler(req, res) {
 
     const status = statusMap[prediction.status] || 'processing';
 
-    // Calculate progress estimate based on time elapsed.
-    // Measured ~35s predict time for htdemucs_ft on a 2:40 track, plus queue/cold start.
-    // We can't see the model from the prediction, so assume ~60s and cap at 95%.
+    // Progress is an estimate from elapsed time against what this prediction should take.
     let progress = 0;
     if (prediction.status === 'processing' || prediction.status === 'starting') {
       const startTime = new Date(prediction.created_at).getTime();
       const elapsed = (Date.now() - startTime) / 1000; // seconds
-      progress = Math.min(95, Math.floor((elapsed / 60) * 100));
+      progress = Math.min(95, Math.floor((elapsed / expectedSeconds(prediction.input)) * 100));
     } else if (prediction.status === 'succeeded') {
       progress = 100;
     }
