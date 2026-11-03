@@ -119,13 +119,15 @@ export async function lockStemsToLive(stemUrls, meta, mode, plan, extras = {}, o
     doubleTempo: null,
   };
   const { id } = await helperStartLock({
-    folder: buildLockedFolderName(meta, plan.targetBpm),
+    folder: buildLockedFolderName(meta, plan.targetBpm, plan.keyShift != null ? plan.resultKey : null),
     files: types.map(type => ({ name: buildStemFilename(lockedMeta, type, mode, 'flac'), url: stemUrls[type] })),
     lock: {
       sampleRate: plan.sampleRate,
       resampleRate: plan.resampleRate,
       padFrames: plan.padFrames,
       timeMap: plan.timeMap,
+      // The part of the key move the varispeed did not cover (0 for a plain tempo lock).
+      pitchSemitones: plan.pitchSemitones || 0,
     },
     notes: buildPackNotes(lockedMeta, types, mode, {
       sections: lockedSections(plan, extras.sections),

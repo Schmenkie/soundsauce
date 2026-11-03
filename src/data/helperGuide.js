@@ -89,6 +89,7 @@ export const GUIDE = {
           { name: 'Remix Pack', cost: 'download', what: 'Zip of every stem plus the same notes.txt, to Downloads.' },
           { name: 'Stem row: ↓', cost: 'download', what: 'Saves this one stem as a stamped FLAC.' },
           { name: 'kept / keep', cost: 'blob', what: '"KEPT" = permanent on Blob. "keep" = still on Replicate; click to re-host it (~25 MB per stem).' },
+          { name: 'make it fit my project', cost: 'disk', what: 'Inside Lock to tempo: fills in the tempo and key you set at the top of the Lab and renders the stems to land on both. The tempo comes from a resample where it can and a small stretch for the rest; whatever pitch is left over is done by rubberband. They go into their own folder named with the new tempo and key. If the stretch would pass 10% you get a warning first.' },
           { name: 'Lock to tempo', cost: 'disk', what: 'Beat-tracks the instrumental, then writes a second set of FLACs rendered onto an exact grid at a tempo you type — drop them at 1|1|1 with Warp OFF. It resamples by whole semitones first (so the pitch moves a named amount and the key changes, shown before you commit) and only time-stretches the small remainder plus the record\'s own drift. They land in their own folder, \'<Artist - Title> - locked <bpm>\', so the originals and their notes.txt are untouched. Needs `brew install rubberband`; about half a minute per stem.' },
           { name: '↺ (reset)', cost: 'free', what: 'Clears the stems so you can separate again with another mode. The vault entry stays.' },
         ],

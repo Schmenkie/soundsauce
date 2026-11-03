@@ -139,8 +139,12 @@ export function buildPackFolderName(meta) {
  * have a different tempo, key and notes.txt from the originals, and dropping both sets in
  * one folder would overwrite the notes and leave two sets of FLACs you can't tell apart.
  */
-export function buildLockedFolderName(meta, targetBpm) {
-  return `${buildPackFolderName(meta)} - locked ${Math.round(targetBpm * 100) / 100}`;
+export function buildLockedFolderName(meta, targetBpm, resultKey = null) {
+  const base = `${buildPackFolderName(meta)} - locked ${Math.round(targetBpm * 100) / 100}`;
+  // Only when the lock was aimed at a key as well as a tempo — a plain tempo lock lands
+  // wherever the resample puts it, and its folders are already named without one.
+  if (!resultKey?.key) return base;
+  return `${base} ${displayKeyName(resultKey)}${resultKey.mode === 'minor' ? 'm' : ''}`;
 }
 
 /** Filename for the Remix Pack zip. */
@@ -193,7 +197,14 @@ export function buildPackNotes(meta, stemTypes, mode, extras = {}) {
     lines.push('LOCKED TO TEMPO — drop these in with Warp OFF.');
     lines.push(`  Original: ${lock.sourceBpm.toFixed(2)} BPM${lock.sourceRange ? ` (drifting ${lock.sourceRange.min.toFixed(1)}–${lock.sourceRange.max.toFixed(1)})` : ''}${lock.sourceKey?.key ? `, ${displayKeyName(lock.sourceKey)} ${lock.sourceKey.mode}` : ''}`);
     lines.push(`  Now:      ${lock.targetBpm} BPM exactly${lock.resultKey?.key ? `, ${displayKeyName(lock.resultKey)} ${lock.resultKey.mode}${lock.resultKey.camelot ? ` (Camelot ${lock.resultKey.camelot})` : ''}` : ''}`);
-    lines.push(`  Pitch:    ${lock.semitones === 0 ? 'unchanged' : `${lock.semitones > 0 ? '+' : '-'}${Math.abs(lock.semitones)} semitone${Math.abs(lock.semitones) === 1 ? '' : 's'} by resampling (no time-stretch artefacts)`}`);
+    const resamplePart = lock.semitones === 0
+      ? null
+      : `${lock.semitones > 0 ? '+' : '-'}${Math.abs(lock.semitones)} semitone${Math.abs(lock.semitones) === 1 ? '' : 's'} by resampling (no time-stretch artefacts)`;
+    const pitchPart = Math.abs(lock.pitchSemitones || 0) > 0.001
+      ? `${lock.pitchSemitones > 0 ? '+' : '-'}${Math.abs(lock.pitchSemitones)} semitone${Math.abs(lock.pitchSemitones) === 1 ? '' : 's'} by rubberband, to land in the project's key`
+      : null;
+    const parts = [resamplePart, pitchPart].filter(Boolean);
+    lines.push(`  Pitch:    ${parts.length ? parts.join(', then ') : 'unchanged'}`);
     lines.push(`  Stretch:  ${pct(lock.stretch.min)} to ${pct(lock.stretch.max)} (median ${pct(lock.stretch.median)}) — a plain stretch would have been ${pct(lock.naiveStretchPercent)}`);
     lines.push(`  Bar 1:    at 0:00 — ${lock.padSeconds.toFixed(3)}s of silence was added so the first downbeat lands on a bar line.`);
     lines.push('  Drop every stem at 1|1|1 with Warp off and they are in place.');

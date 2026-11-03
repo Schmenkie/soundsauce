@@ -1,17 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import {
-  planTempoLock,
-  bestResampleSemitones,
-  bpmFromBeats,
-  tempoRangeOf,
-  buildTimeMap,
-  transposedKey,
-  formatTimeMap,
-  describeLockPlan,
-  mapTimeThroughLock,
-  lockedSections,
-  MIN_LOCK_BEATS,
-} from '../utils/tempoLock';
+import { planTempoLock, bestResampleSemitones, bpmFromBeats, tempoRangeOf, buildTimeMap, transposedKey, formatTimeMap, describeLockPlan, mapTimeThroughLock, lockedSections, MIN_LOCK_BEATS, planProjectFit } from '../utils/tempoLock';
 
 /** A beat list at `bpm`, optionally drifting linearly to `endBpm` over the track. */
 function beatsAt(bpm, count, { start = 0, endBpm = bpm } = {}) {
@@ -147,5 +135,82 @@ describe('tempoLock', () => {
     const plan = planTempoLock({ beats: beatsAt(149.8, 64), targetBpm: 132, duration: 30, key: { key: 'C#', mode: 'minor' } });
     expect(describeLockPlan(plan)).toMatch(/−2 st → B minor/);
     expect(describeLockPlan(null)).toBe('');
+  });
+});
+
+describe('planProjectFit — landing on a project tempo AND key', () => {
+  // A steady 120 BPM grid, two minutes of it.
+  const steadyBeats = (bpm, count = 240) =>
+    Array.from({ length: count }, (_, i) => i * (60 / bpm));
+  const base = {
+    beats: steadyBeats(120),
+    duration: 120,
+    sampleRate: 44100,
+    key: { key: 'A', mode: 'minor' },
+  };
+
+  it("'pitch' keeps the stretch small and pays for the key with rubberband", () => {
+    // Tempo already fits, so nothing is owed to the resample and the key move is all -p.
+    const plan = planProjectFit({ ...base, targetBpm: 122, targetKey: { key: 'C', mode: 'minor' } });
+    expect(plan.strategy).toBe('pitch');
+    expect(plan.keyShift).toBe(3);
+    expect(plan.semitones).toBe(0);          // nothing to gain from a resample at ~2%
+    expect(plan.pitchSemitones).toBe(3);
+    expect(Math.abs(plan.stretch.median)).toBeLessThan(5);
+    expect(plan.resultKey).toMatchObject({ key: 'C', mode: 'minor' });
+  });
+
+  it("'resample' buys a clean pitch and pays for it in stretch", () => {
+    const plan = planProjectFit({
+      ...base, targetBpm: 122, targetKey: { key: 'C', mode: 'minor' }, strategy: 'resample',
+    });
+    expect(plan.semitones).toBe(3);
+    expect(plan.pitchSemitones).toBe(0);
+    // Three semitones of varispeed is ~19% of tempo, and the map has to undo all of it.
+    expect(Math.abs(plan.stretch.median)).toBeGreaterThan(10);
+    expect(plan.resultKey).toMatchObject({ key: 'C', mode: 'minor' });
+  });
+
+  it('both strategies land in the same key', () => {
+    const args = { ...base, targetBpm: 128, targetKey: { key: 'F', mode: 'minor' } };
+    const a = planProjectFit({ ...args, strategy: 'pitch' });
+    const b = planProjectFit({ ...args, strategy: 'resample' });
+    expect(a.resultKey.camelot).toBe(b.resultKey.camelot);
+    // and the total pitch move is the same either way
+    expect(a.semitones + a.pitchSemitones).toBe(b.semitones + b.pitchSemitones);
+  });
+
+  it('a track already in key asks for no pitch move at all', () => {
+    const plan = planProjectFit({ ...base, targetBpm: 121, targetKey: { key: 'A', mode: 'minor' } });
+    expect(plan.keyShift).toBe(0);
+    expect(plan.pitchSemitones).toBe(0);
+    expect(plan.semitones).toBe(0);
+  });
+
+  it('differing modes go via the relative, so the notes match without a 3-semitone move', () => {
+    // A minor into a C major project is the same seven notes: no transposition.
+    const plan = planProjectFit({ ...base, targetBpm: 120, targetKey: { key: 'C', mode: 'major' } });
+    expect(plan.viaRelative).toBe(true);
+    expect(plan.keyShift).toBe(0);
+    expect(plan.pitchSemitones).toBe(0);
+  });
+
+  it('falls back to a plain tempo lock when the key is unknown', () => {
+    const plan = planProjectFit({ ...base, key: null, targetBpm: 128, targetKey: { key: 'C', mode: 'minor' } });
+    expect(plan.strategy).toBe('tempo-only');
+    expect(plan.pitchSemitones).toBe(0);
+    expect(plan.keyShift).toBeNull();
+  });
+
+  it('still produces a usable render plan', () => {
+    const plan = planProjectFit({ ...base, targetBpm: 128, targetKey: { key: 'C', mode: 'minor' } });
+    expect(plan.timeMap.length).toBeGreaterThan(1);
+    expect(plan.outputFrames).toBeGreaterThan(0);
+    expect(plan.padFrames).toBeGreaterThanOrEqual(0);
+    // strictly increasing in both columns, or rubberband silently passes the audio through
+    for (let i = 1; i < plan.timeMap.length; i++) {
+      expect(plan.timeMap[i][0]).toBeGreaterThan(plan.timeMap[i - 1][0]);
+      expect(plan.timeMap[i][1]).toBeGreaterThan(plan.timeMap[i - 1][1]);
+    }
   });
 });

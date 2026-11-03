@@ -89,7 +89,7 @@ That's the whole product as of 2026-09-15. Everything else that used to be here 
 | Icons | `lucide-react` (must stay in `package.json` deps — a missing entry broke Vercel builds in May 2026) |
 | Tempo lock | `rubberband` 4 + ffmpeg on the Mac, driven by the helper (`brew install rubberband`) |
 | Sample finder | Apple Music playlists via `osascript` → `~/Music/Remix Lab/library.json`; BPM + key computed by a resumable helper batch (yt-dlp → ffmpeg → `detect-worker.mjs`) |
-| Testing | Vitest (118 tests: DSP helpers, remix math, tempo lock, sample matching, library staleness, Live set parsing, a11y) + Playwright smoke tests (`e2e/smoke.spec.js`: routes, helper guide, sign-in dialog) |
+| Testing | Vitest (125 tests: DSP helpers, remix math, tempo lock + project fit, sample matching, library staleness, Live set parsing, a11y) + Playwright smoke tests (`e2e/smoke.spec.js`: routes, helper guide, sign-in dialog) |
 | Deploy | Vercel (`vercel build --prod && vercel deploy --prebuilt --prod`) |
 
 ## Project Structure
@@ -119,6 +119,7 @@ audio-analyzer-pro/
 │   ├── key-bench.mjs            # Score detectKey against key-truth.json (exact / relative / neighbour / wrong)
 │   ├── bpm-bench.mjs            # Score detectBPM / detectBeats against the Rekordbox BPMs in key-truth.json (resumable)
 │   ├── library-check.mjs        # Score the sample finder's library.json against key-truth.json (whole pipeline, strict pairing)
+│   ├── fit-bench.mjs            # Render a track onto a project's tempo AND key both ways; measures tempo, grid error and the resulting key
 │   └── key-truth.json           # 117 tracks from ~/Desktop/Mixing Mersic with Rekordbox Camelot keys
 ├── src/__tests__/libraryStale.test.js  # Detector versions: staleFields / isStale / indexStats (8 tests)
 ├── src/__tests__/liveSet.test.js      # .als parsing: song scale vs clip scale, the C-major trap (9 tests)
@@ -457,6 +458,47 @@ to "To Live"; the maths is pure in `utils/tempoLock.js`, the render happens on t
 key, min/median/max stretch, where bar 1 is), the stems are stamped with the new BPM and key,
 and the section markers are moved onto the new timeline with `lockedSections()`.
 
+### Make it fit my project — the key as well as the tempo
+
+`planProjectFit()` in `utils/tempoLock.js` lands a track on the project's **tempo and key** at
+once. Resampling moves both together, so one of them has to be paid for elsewhere, and there are
+only two places to put the cost:
+
+- **`'pitch'` (the default)** — resample for the TEMPO exactly as `planTempoLock` does, then
+  correct the leftover pitch with rubberband `-p` in the same pass as the time map.
+- **`'resample'`** — resample by the whole key distance (a pure varispeed, no artefact), and let
+  the time map absorb the entire tempo change that creates.
+
+**Measured with `scripts/fit-bench.mjs`, which renders both ways and then beat-tracks and
+key-detects the output** (Nov 3 2026, 90 s excerpts):
+
+| | `pitch` | `resample` |
+|---|---|---|
+| Just Dance → 128 / F min | +1 st resample, +3 st `-p`, **stretch +1.5%**, 128.013 BPM, 17.7 ms mean grid error | +4 st resample, **stretch −14.6%**, 128.013 BPM, 20.8 ms |
+| Marido Dansa → 132 / C min | +0 st resample, +3 st `-p`, **stretch +1.5%**, 132.002 BPM, 16.9 ms | +3 st resample, **stretch −14.6%**, 132.003 BPM, 13.3 ms |
+
+Both land on the tempo and the key, and their grid error is the same. The whole difference is
+stretch: **~1.5% against ~−14.6%**, which `warpAdvice()` calls *clean* against *audible*. That is
+structural rather than track-specific — matches are only ever offered when the tempo already fits
+(±8%), so `'resample'` turns each semitone of key move into roughly 6% of stretch. Hence `'pitch'`
+is the default. **The artefacts themselves were not judged by ear** — `--keep` leaves both renders
+side by side for exactly that.
+
+The helper applies the residual with `-p` (plus `-F`, since these are as often as not vocals),
+clamped to ±12 st. Verified end to end: Just Dance (E major, 119 BPM) into a 132 / B minor project
+rendered at **131.999 BPM, 2.3 ms mean / 5.6 ms max grid error, and measured D major (10B)** —
+B minor's relative, so the notes match with a 2-semitone move rather than 3.
+
+**A trap worth repeating:** a pitch move that silently does not happen still produces a perfectly
+gridded file, so timing alone never proves a render was right. The first end-to-end attempt came
+out F# major (the +2 tempo resample alone) because the helper had not been restarted after
+`pitchSemitones` was added — `fit-bench` now key-detects every render for that reason.
+
+In the UI, `TempoLock.jsx` takes `projectTarget` and gains **"make it fit my project"** (fills the
+tempo and ticks the key) plus a key toggle, and warns with `warpAdvice()` when the stretch passes
+10%. Locked folders are named `<Artist - Title> - locked <bpm> <key>` when a key was targeted, and
+notes.txt says how much of the pitch came from the resample and how much from rubberband.
+
 Measured end to end: Lady Gaga "Just Dance" 119 → 128 BPM came out at 128.011 BPM, 1.2 ms mean
 / 18.3 ms max from an exact grid. The drifting 1979 record: 132.003 BPM, 6.5 ms mean / 84.1 ms
 max, against 70.2 ms mean / 197.7 ms max for the rigid grid one Live warp marker gives you.
@@ -554,9 +596,10 @@ node scripts/key-check.mjs "<file>"      # Key + BPM for one file
 node scripts/key-bench.mjs [--verbose]   # Score detectKey against scripts/key-truth.json
 node scripts/bpm-bench.mjs [--verbose]   # Score detectBPM against the same file's Rekordbox BPMs
 node scripts/library-check.mjs           # Score the sample finder's library index against the same truth
+node scripts/fit-bench.mjs "<file>" --bpm 132 --key Am [--seconds 90] [--keep]   # 'pitch' vs 'resample' for landing on a project's tempo + key
 npm run build        # Production build to /dist (frontend only)
 npm run lint         # ESLint
-npm run test:run     # Vitest once (118 tests: DSP helpers, remix math, tempo lock, sample matching, library staleness, Live set parsing, a11y)
+npm run test:run     # Vitest once (125 tests: DSP helpers, remix math, tempo lock + project fit, sample matching, library staleness, Live set parsing, a11y)
 npm run test:e2e     # Playwright smoke tests (needs dev server)
 vercel build --prod && vercel deploy --prebuilt --prod   # Deploy (includes /api functions)
 ```
@@ -596,7 +639,7 @@ The product is: *paste a link → stems · key · BPM · section labels.*
 | 8 | **Lock to tempo** | ✅ | Beat-track → whole-semitone resample + time map → stems already on the grid, Warp off |
 | 9 | **Find a sample** (`/sample`) | ✅ | Apple Music playlist → BPM + key for every track → ranked against your project's tempo and key |
 | — | Removed 2026-09-15 | git | Analyzer / presets / Vital, Anatomy, Vocal Chop Kit, Notes, tags, batch grab, Gemini — `checkpoint-before-simplify` |
-| 10 | **Playlist-first Lab** (`docs/PLAN-playlist-first.md`) | Phases 0–2 ✅ | Detector versions + re-analysis; project target, Live-set import, matches in the Lab; free pitched previews + key-by-ear. Phase 3 ("make it fit my project" — stems locked to the project's BPM *and* key) next, then the mashup preview left out of Phase 2 |
+| 10 | **Playlist-first Lab** (`docs/PLAN-playlist-first.md`) | Phases 0–2 ✅, 3 partial | Detector versions + re-analysis; project target, Live-set import, matches in the Lab; free pitched previews + key-by-ear; stems locked to the project's BPM *and* key. Left: Phase 3's one-card grab→separate→lock flow, the mashup preview from Phase 2, then Phase 4 (`.als` with locators) |
 | — | Later | Ideas | Section detector tuning against hand-labelled tracks, mashup preview, `.als` with locators from sections, Vault as a Camelot wheel |
 
 ## Known Issues / Debt
@@ -621,6 +664,22 @@ The product is: *paste a link → stems · key · BPM · section labels.*
 - Lock to tempo is Lab-only: the Vault's "to live" has no lock option, because beat tracking needs the audio decoded. Also no "keep the pitch" toggle in the UI, though `planTempoLock({ semitones: 0 })` supports it.
 
 ## Completed
+
+- [x] **Phase 3 — make it fit my project** (Nov 3 2026, partial) — fourth phase of
+  `docs/PLAN-playlist-first.md`. The plan's open question (forced resample vs a separate pitch
+  pass) is **answered by measurement**: new `scripts/fit-bench.mjs` renders a track both ways and
+  measures tempo, grid error and the resulting key; `'pitch'` keeps the stretch at ~1.5% where
+  `'resample'` needs ~−14.6% for the same result, so `'pitch'` is the default (the table is under
+  "Make it fit my project" above). Built `planProjectFit()`, `pitchSemitones` through
+  `remixPack.js` → `POST /lock` → rubberband `-p`/`-F`, key-aware locked folder names, the pitch
+  breakdown in notes.txt, and the "make it fit my project" button + key toggle + warp warning in
+  `TempoLock.jsx`. 7 new vitest (125). Verified end to end on the vault's Just Dance into a
+  132 / B minor project: **131.999 BPM, 2.3 ms mean / 5.6 ms max grid error, D major (10B) as
+  planned** — better than the Oct 26 lock's numbers.
+  **Still to do in this phase:** the single progress card folding grab → separate → beat-track →
+  lock → Live into one resumable flow (plan item 3); only the vocals stem of the verification
+  render was measured (the session was stopped mid-render, the instrumental was not); and nobody
+  has judged the `-p` artefacts by ear — `fit-bench --keep` leaves both renders for that.
 
 - [x] **Phase 2 — hear it before paying for it** (Nov 3 2026) — third phase of
   `docs/PLAN-playlist-first.md`, items 1 and 3. New `helper/preview.mjs` + `POST /preview`

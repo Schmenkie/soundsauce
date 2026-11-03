@@ -15,7 +15,7 @@
  * plan into files (ffmpeg resample → rubberband time map → FLAC).
  */
 
-import { NOTE_NAMES, noteIndex, camelotOf } from './remixMath';
+import { NOTE_NAMES, noteIndex, camelotOf, transposeSemitones } from './remixMath';
 
 /** Furthest the auto chooser will move the pitch to get close to the target tempo. */
 export const MAX_LOCK_SEMITONES = 6;
@@ -214,6 +214,65 @@ export function planTempoLock({
     beatSec: beatOut,
     barSec,
     beatCount: beats.length,
+  };
+}
+
+/**
+ * Plan a lock onto a project's tempo **and** key — "make it fit my project".
+ *
+ * Resampling moves pitch and tempo together, so landing on both at once means one of
+ * them has to be paid for some other way, and there are only two places to put the cost:
+ *
+ *   'pitch'    (default) — resample for the TEMPO, exactly as `planTempoLock` does, then
+ *               correct the leftover pitch with rubberband's `-p` in the same pass as the
+ *               time map. The stretch stays tiny; the cost is a pitch shift of whatever
+ *               the resample did not already provide.
+ *   'resample' — resample by the whole key distance, so the pitch move is a pure
+ *               varispeed with no artefact at all, and let the time map absorb the entire
+ *               tempo change that creates.
+ *
+ * Which is better depends on the numbers, and in this flow they are lopsided: matches are
+ * only ever offered when the tempo already fits (±8%), so 'resample' would convert a key
+ * move of n semitones into roughly 6n% of stretch — three semitones is about 19%, past
+ * the point `warpAdvice()` calls audible. 'pitch' is the default for that reason, and
+ * `stretch` / `pitchSemitones` on the result say what each one actually costs.
+ *
+ * @param {object} args                    as planTempoLock, plus:
+ * @param {{key:string,mode:string}} args.targetKey  the project's key
+ * @param {'pitch'|'resample'} [args.strategy='pitch']
+ * @returns {object} a planTempoLock() plan with `pitchSemitones`, `keyShift` and `strategy`
+ */
+export function planProjectFit({ key, targetKey, strategy = 'pitch', ...rest }) {
+  const shift = key && targetKey ? transposeSemitones(key, targetKey) : null;
+  if (!shift) {
+    // No key to work from: this is an ordinary tempo lock, and the pitch lands where the
+    // tempo resample puts it.
+    const plan = planTempoLock({ key, ...rest });
+    return { ...plan, pitchSemitones: 0, keyShift: null, strategy: 'tempo-only', targetKey: null };
+  }
+
+  const keyShift = shift.semitones;
+  const plan = strategy === 'resample'
+    ? planTempoLock({ key, ...rest, semitones: keyShift })
+    : planTempoLock({ key, ...rest });
+
+  // 'resample' already put the whole key move in the varispeed; 'pitch' owes the rest.
+  const pitchSemitones = strategy === 'resample' ? 0 : keyShift - plan.semitones;
+
+  return {
+    ...plan,
+    strategy,
+    keyShift,
+    pitchSemitones,
+    viaRelative: shift.viaRelative,
+    // Either way the track ends up in the project's key (or its relative, when the modes
+    // differ and the notes already agree).
+    resultKey: {
+      key: shift.effectiveTarget.key,
+      mode: key.mode,
+      camelot: camelotOf({ key: shift.effectiveTarget.key, mode: key.mode }),
+    },
+    targetKey: { key: targetKey.key, mode: targetKey.mode, camelot: camelotOf(targetKey) },
   };
 }
 

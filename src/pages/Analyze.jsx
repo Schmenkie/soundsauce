@@ -799,6 +799,7 @@ export function Analyze({ theme, t }) {
                     duration={audio.duration}
                     detectedBpm={stemMeta.bpm}
                     sourceKey={stemMeta.key}
+                    projectTarget={projectTarget}
                     onAnalyse={handleAnalyseBeats}
                     onLock={handleLockToLive}
                     canLock={!!helper.health?.canLock}

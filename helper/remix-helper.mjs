@@ -586,11 +586,20 @@ function validateLock(lock) {
     }
     prevSrc = s; prevTgt = t;
   }
+  // A residual pitch move, applied by rubberband in the same pass as the time map, when
+  // the track has to land in the project's key as well as its tempo. Clamped: past an
+  // octave this is not a remix tool any more, and -p is the one argument a caller could
+  // use to make R3 chew for minutes.
+  const pitchRaw = Number(lock.pitchSemitones) || 0;
+  const pitchSemitones = Math.max(-12, Math.min(12, pitchRaw));
+
   return {
     sampleRate,
     resampleRate,
     ratio: resampleRate / sampleRate,
     padFrames: Math.max(0, Math.round(Number(lock.padFrames) || 0)),
+    pitchSemitones,
+    formant: lock.formant !== false,
     map,
     // -D comes from the map, never from the caller: if they disagree, rubberband silently
     // does nothing at all.
@@ -626,12 +635,19 @@ async function lockOneStem({ url, name, dir, workDir, lock, mapFile, onPhase }) 
   // 2. the remainder + the drift, as a time map
   onPhase('stretching', 0);
   const lockedFile = path.join(workDir, 'locked.wav');
-  await spawnStep(RUBBERBAND, [
+  const rbArgs = [
     '-3',                                   // R3 engine — slower, much cleaner
     '-D', String(lock.outputDuration),      // must agree with the map's last target frame
     '-M', mapFile,
-    pitchedFile, lockedFile,
-  ], {
+  ];
+  // Landing in the project's key: the part of the move the varispeed did not cover.
+  // Measured to compose with -M without the silent pass-through -D mistakes cause.
+  if (Math.abs(lock.pitchSemitones) > 0.001) {
+    rbArgs.push('-p', String(lock.pitchSemitones));
+    if (lock.formant) rbArgs.push('-F');    // these are as often as not vocals
+  }
+  rbArgs.push(pitchedFile, lockedFile);
+  await spawnStep(RUBBERBAND, rbArgs, {
     onLine: (line) => {
       const m = line.match(/(\d{1,3})%\s*$/);
       if (m) onPhase('stretching', Math.min(99, Number(m[1])));

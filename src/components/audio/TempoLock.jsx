@@ -1,6 +1,7 @@
 import { useState, useCallback, useMemo } from 'react';
 import { Loader2, Magnet, AlertTriangle } from 'lucide-react';
-import { planTempoLock, describeLockPlan, MIN_LOCK_BEATS } from '../../utils/tempoLock';
+import { planTempoLock, planProjectFit, describeLockPlan, MIN_LOCK_BEATS } from '../../utils/tempoLock';
+import { warpAdvice } from '../../utils/remixMath';
 import { displayKeyName } from '../../utils/stemFiles';
 
 /** Beat tracking below this is guesswork — usually means we were handed the wrong stem. */
@@ -31,11 +32,14 @@ function Row({ label, children, t }) {
  * @param {(plan:object, onProgress:Function) => Promise<object>} props.onLock
  * @param {boolean} props.canLock            helper is online and has rubberband
  */
-export function TempoLock({ duration, detectedBpm, sourceKey, onAnalyse, onLock, canLock, theme, t }) {
+export function TempoLock({ duration, detectedBpm, sourceKey, projectTarget, onAnalyse, onLock, canLock, theme, t }) {
   const [open, setOpen] = useState(false);
   const [beats, setBeats] = useState(null);     // worker result
   const [analysing, setAnalysing] = useState(false);
   const [targetBpm, setTargetBpm] = useState(() => (detectedBpm ? String(Math.round(detectedBpm)) : '128'));
+  // Land in the project's key as well as its tempo. Off by default: a plain tempo lock
+  // is still the right thing when the key is going to be moved in Live anyway.
+  const [fitKey, setFitKey] = useState(false);
   const [locking, setLocking] = useState(false);
   const [progress, setProgress] = useState({ percent: 0, phase: '' });
   const [error, setError] = useState(null);
@@ -43,21 +47,31 @@ export function TempoLock({ duration, detectedBpm, sourceKey, onAnalyse, onLock,
   const target = Number(targetBpm);
   const validTarget = target >= 40 && target <= 240;
 
+  const canFitKey = !!(projectTarget?.key && sourceKey?.key);
+
   const plan = useMemo(() => {
     if (!beats?.beats?.length || !validTarget || !duration) return null;
+    const args = {
+      beats: beats.beats,
+      targetBpm: target,
+      duration,
+      sampleRate: 44100,
+      key: sourceKey,
+      downbeatIndex: beats.downbeatIndex,
+    };
     try {
-      return planTempoLock({
-        beats: beats.beats,
-        targetBpm: target,
-        duration,
-        sampleRate: 44100,
-        key: sourceKey,
-        downbeatIndex: beats.downbeatIndex,
-      });
+      // 'pitch' measured far better than 'resample' here: the tempo of a match already
+      // fits, so resampling for the key would turn every semitone into ~6% of stretch.
+      return fitKey && canFitKey
+        ? planProjectFit({ ...args, targetKey: projectTarget, strategy: 'pitch' })
+        : planTempoLock(args);
     } catch {
       return null;
     }
-  }, [beats, target, validTarget, duration, sourceKey]);
+  }, [beats, target, validTarget, duration, sourceKey, fitKey, canFitKey, projectTarget]);
+
+  /** Live's own thresholds, applied to the stretch this plan actually asks for. */
+  const warp = plan ? warpAdvice(plan.stretch.median) : null;
 
   const analyse = useCallback(async () => {
     setOpen(true);
@@ -153,24 +167,65 @@ export function TempoLock({ duration, detectedBpm, sourceKey, onAnalyse, onLock,
               className={`w-24 px-2 py-1.5 rounded-md font-mono text-sm border ${theme === 'dark' ? 'bg-[#14171C] border-[#1C2027] text-white' : 'bg-white border-[#D9DDE3]'} disabled:opacity-50`}
             />
             <span className={`font-mono text-xs ${t.textMuted}`}>BPM</span>
+            {projectTarget?.bpm && (
+              <button
+                type="button"
+                disabled={locking}
+                onClick={() => { setTargetBpm(String(projectTarget.bpm)); if (canFitKey) setFitKey(true); }}
+                className={`px-2 py-1 rounded-md font-mono text-[11px] disabled:opacity-50 ${t.button}`}
+                title="Use the tempo and key you set at the top of the Lab"
+              >
+                make it fit my project
+              </button>
+            )}
           </div>
+
+          {canFitKey && (
+            <label className="flex items-center gap-2 pl-[5.75rem] font-mono text-xs cursor-pointer">
+              <input
+                type="checkbox"
+                checked={fitKey}
+                disabled={locking}
+                onChange={(e) => setFitKey(e.target.checked)}
+                className="accent-ember-500"
+              />
+              <span className={t.textMuted}>
+                and land it in {displayKeyName(projectTarget)} {projectTarget.mode}
+              </span>
+            </label>
+          )}
 
           {!validTarget && <p className="text-xs text-red-500">Pick a tempo between 40 and 240.</p>}
 
           {plan && (
             <>
               <Row label="pitch" t={t}>
-                {plan.semitones === 0 ? 'unchanged' : `${plan.semitones > 0 ? '+' : '−'}${Math.abs(plan.semitones)} st by resampling`}
+                {plan.semitones === 0 && !plan.pitchSemitones
+                  ? 'unchanged'
+                  : [
+                      plan.semitones !== 0 && `${plan.semitones > 0 ? '+' : '−'}${Math.abs(plan.semitones)} st by resampling`,
+                      !!plan.pitchSemitones && `${plan.pitchSemitones > 0 ? '+' : '−'}${Math.abs(plan.pitchSemitones)} st by rubberband`,
+                    ].filter(Boolean).join(', then ')}
                 {plan.resultKey && (
                   <span className={t.textMuted}>
                     {' '}→ {displayKeyName(plan.resultKey)} {plan.resultKey.mode} ({plan.resultKey.camelot})
                   </span>
                 )}
+                {plan.viaRelative && <span className={t.textMuted}> · via the relative, same notes</span>}
               </Row>
               <Row label="stretch" t={t}>
                 {fmtPct(plan.stretch.min)} … {fmtPct(plan.stretch.max)}
                 <span className={t.textMuted}> · median {fmtPct(plan.stretch.median)} · a plain stretch would be {fmtPct(plan.naiveStretchPercent)}</span>
               </Row>
+
+              {warp && Math.abs(plan.stretch.median) > 10 && (
+                <p className="flex items-start gap-2 text-xs text-ember-500">
+                  <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                  {fmtPct(plan.stretch.median)} of stretch — {warp.note} {fitKey
+                    ? 'Turning off "land it in the key" moves the pitch with the resample instead and keeps the stretch small.'
+                    : 'Try a target closer to the track\'s own tempo, or its half/double.'}
+                </p>
+              )}
               <Row label="bar 1" t={t}>
                 0:00
                 <span className={t.textMuted}> · {plan.padSeconds.toFixed(2)}s of silence added so the downbeat is on a bar line</span>
