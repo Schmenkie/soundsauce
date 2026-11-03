@@ -130,7 +130,8 @@ export const GUIDE = {
       { title: 'Your own library', tip: 'Type your project tempo and key; the list is tracks from your Apple Music playlist that already mix with it. Click one and the Lab starts grabbing it.' },
       { title: 'Why it has to analyse', tip: 'Apple Music stores no key and no BPM, so every track is searched, downloaded, measured and deleted. Nothing is kept — not on this Mac, not in Blob storage.' },
       { title: 'Shift my track', tip: 'The second list is tracks that fit the tempo but not the key, with how far to transpose your own project to meet them. Set it to "not at all" to hide it.' },
-      { title: 'Leave it running', tip: 'The batch takes a couple of hours for a few thousand tracks. Stop it whenever — it picks up where it left off, and never re-does a track it already has.' },
+      { title: 'Leave it running', tip: 'The batch takes a couple of hours for a few thousand tracks. Stop it whenever — it picks up where it left off, and never re-does a track whose numbers are current.' },
+      { title: 'When a detector improves', tip: 'Every row records which version of the detectors measured it. Improve one and the older rows mark themselves "~" and queue up again on their own — no wipe, and they keep ranking in the meantime.' },
     ],
     sections: [
       {
@@ -141,6 +142,7 @@ export const GUIDE = {
           { name: "i'll shift my track up to", cost: 'free', what: 'How far you are willing to transpose your own project, which opens up keys that are not Camelot-compatible as they stand.' },
           { name: 'A result row', cost: 'free', what: 'Click it to open the Lab with that artist and title already searched — then Get file, then Grab Vocals as usual.' },
           { name: 'A "~" before the key', cost: 'free', what: 'The key detector was not confident. Nothing is sorted or hidden on confidence; it is right about two thirds of the time and in the right neighbourhood about 87%.' },
+          { name: 'A "~" before the BPM', cost: 'free', what: 'That tempo was measured by the old detector, which was right about a quarter of the time. The row still ranks, but treat the number as approximate until the batch has redone it — the mark disappears by itself.' },
           { name: 'A red warning triangle', cost: 'free', what: 'What we found on YouTube was a very different length from the track in your library — probably an extended mix or the wrong upload, so treat its numbers with suspicion.' },
         ],
       },
@@ -149,7 +151,7 @@ export const GUIDE = {
         items: [
           { name: 'pick a playlist', cost: 'free', what: 'Asks Music for every playlist with its track count. Slow — it counts them all.' },
           { name: 'A playlist button (re-sync)', cost: 'disk', what: 'Pulls that playlist again into ~/Music/Remix Lab/library.json. New tracks arrive un-analysed; anything already measured keeps its numbers.' },
-          { name: 'analyse all', cost: 'free', what: 'Works through every un-analysed row: YouTube search, download, BPM + key, then the audio is deleted. Two at a time, about 3 seconds each.' },
+          { name: 'analyse all', cost: 'free', what: 'Works through every row that has no numbers or old ones: YouTube search, download, BPM + key, then the audio is deleted. Tracks with nothing at all go first, then the ones marked "~", most-played first. Two at a time, about 4 seconds each.' },
           { name: 'just 100', cost: 'free', what: 'The same batch, capped — a quick top-up without committing to hours.' },
           { name: 'retry the N that failed', cost: 'free', what: 'A row is left alone after three failures (nothing findable, a dead search). This clears the count and tries them again.' },
           { name: 'stop', cost: 'free', what: 'Stops after the tracks in flight finish. Nothing is lost — the index is written after every single row.' },

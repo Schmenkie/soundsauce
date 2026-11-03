@@ -58,7 +58,10 @@ function ResultRow({ row, isDark, t }) {
           </span>
         </span>
         <span className="text-right w-[72px]">
-          <span className={`block ${t.text}`}>{Math.round(row.bpm)} BPM</span>
+          <span className={`block ${t.text}`}>
+            {row.stale && <span className={t.textDimmed} title="This tempo came from the old detector — it is being re-measured, and may be a couple of BPM out until then.">~</span>}
+            {Math.round(row.bpm)} BPM
+          </span>
           <span className={`block ${t.textMuted}`}>{formatPercent(row.percent)}</span>
         </span>
         {row.durationMismatch && (
@@ -132,7 +135,7 @@ function LibraryPanel({ library, helper, isDark, t }) {
             {[
               ['in the index', stats?.total ?? 0],
               ['analysed', stats?.analysed ?? 0],
-              ['still to do', stats?.pending ?? 0],
+              ['still to do', stats?.todo ?? stats?.pending ?? 0],
               ['given up on', stats?.failed ?? 0],
             ].map(([label, value]) => (
               <div key={label} className={`p-2 rounded-md border ${isDark ? 'border-[#1C2027]' : 'border-[#D9DDE3]'}`}>
@@ -141,6 +144,14 @@ function LibraryPanel({ library, helper, isDark, t }) {
               </div>
             ))}
           </div>
+
+          {!!stats?.stale && (
+            <p className={`font-mono text-[11px] mb-3 ${t.textMuted}`}>
+              {stats.stale} of those were measured with the old tempo detector (right 26% of the
+              time, against 91% now). They still rank — marked <span className={t.text}>~</span> —
+              and the batch redoes them after the tracks that have no numbers at all.
+            </p>
+          )}
 
           {/* Playlists already in the index */}
           <div className="flex flex-wrap items-center gap-2 mb-3">
@@ -197,13 +208,13 @@ function LibraryPanel({ library, helper, isDark, t }) {
               <>
                 <button
                   type="button"
-                  disabled={busy || !stats?.pending}
+                  disabled={busy || !stats?.todo}
                   onClick={() => start({})}
                   className={`px-3 py-1.5 text-[12px] flex items-center gap-1.5 disabled:opacity-50 ${t.buttonPrimary}`}
                 >
-                  <Play className="w-3.5 h-3.5" /> analyse all {stats?.pending ? `(${stats.pending})` : ''}
+                  <Play className="w-3.5 h-3.5" /> analyse all {stats?.todo ? `(${stats.todo})` : ''}
                 </button>
-                <button type="button" disabled={busy || !stats?.pending} onClick={() => start({ limit: 100 })} className={`px-3 py-1.5 font-mono text-[11px] disabled:opacity-50 ${t.button}`}>
+                <button type="button" disabled={busy || !stats?.todo} onClick={() => start({ limit: 100 })} className={`px-3 py-1.5 font-mono text-[11px] disabled:opacity-50 ${t.button}`}>
                   just 100
                 </button>
                 {!!stats?.failed && (

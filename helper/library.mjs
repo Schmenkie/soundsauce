@@ -44,6 +44,43 @@ export const INDEX_VERSION = 1;
 export const FOLD_MIN = 90;
 /** Give up on a row after this many failed attempts (until it's explicitly retried). */
 export const MAX_ATTEMPTS = 3;
+/**
+ * What the detectors are worth right now. Bump one when its algorithm changes and every
+ * row analysed by the older one becomes stale — the batch picks them up as if they had
+ * never been analysed, so a detector change never needs a wipe or a migration pass.
+ *
+ * bpm 2: detectBPM became the beat tracker (Nov 3 2026) — 26.5% -> 90.6% within 0.5 BPM.
+ *        Version 1 is the autocorrelation detector, which read most house at half time.
+ * key 1: the extractor + learned profiles benched on Sep 14 2026 (65% exact, 87% usable).
+ */
+export const DETECTOR_VERSIONS = { bpm: 2, key: 1 };
+
+/** A row written before versions existed came from the first of everything. */
+function rowDetector(track) {
+  const d = track.detector || {};
+  return { bpm: Number(d.bpm) || 1, key: Number(d.key) || 1 };
+}
+
+/**
+ * Which numbers on a row are missing or came from a superseded detector. A row is
+ * re-analysed when this is non-empty; both numbers are then recomputed either way,
+ * because the cost is the download and the audio is deleted after every row.
+ *
+ * A key Spencer corrected by ear (`keySource: 'manual'`) is never stale and is never
+ * overwritten by the batch.
+ */
+export function staleFields(track) {
+  const have = rowDetector(track);
+  const stale = [];
+  if (!track.bpm || have.bpm < DETECTOR_VERSIONS.bpm) stale.push('bpm');
+  if (track.keySource !== 'manual' && (!track.camelot || have.key < DETECTOR_VERSIONS.key)) stale.push('key');
+  return stale;
+}
+
+/** Has numbers, but from an older detector — usable, just less precise. */
+export function isStale(track) {
+  return !!(track.bpm && track.camelot) && staleFields(track).length > 0;
+}
 /** Anything longer than this is a DJ mix or a live set, not the track. */
 const MAX_TRACK_SECONDS = 900;
 const ANALYSIS_SAMPLE_RATE = 44100;
@@ -103,13 +140,18 @@ export function canonicalBpm(bpm, foldMin = FOLD_MIN) {
 
 export function indexStats(index) {
   const tracks = index.tracks || [];
-  let analysed = 0, failed = 0, pending = 0;
+  let analysed = 0, failed = 0, pending = 0, stale = 0;
   for (const t of tracks) {
-    if (t.bpm && t.camelot) analysed++;
-    else if ((t.attempts || 0) >= MAX_ATTEMPTS) failed++;
+    const outstanding = staleFields(t).length > 0;
+    if (t.bpm && t.camelot) {
+      analysed++;
+      if (outstanding) stale++;
+    } else if ((t.attempts || 0) >= MAX_ATTEMPTS) failed++;
     else pending++;
   }
-  return { total: tracks.length, analysed, failed, pending };
+  // `analysed` counts rows with usable numbers (stale ones included, since /sample still
+  // ranks them); `stale` is how many of those the batch would redo.
+  return { total: tracks.length, analysed, failed, pending, stale, todo: pending + stale };
 }
 
 // ---------------------------------------------------------------------------
@@ -377,6 +419,7 @@ export async function analyseTrack(track, workRoot, { signal } = {}) {
         && Math.abs(foundDuration - track.duration) > Math.max(30, track.duration * 0.25)),
       analysedAt: new Date().toISOString(),
       analysisSeconds: Math.round((Date.now() - started) / 100) / 10,
+      detector: { ...DETECTOR_VERSIONS },
     };
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
@@ -433,13 +476,20 @@ export function stopAnalysis() {
   return { running: true, stopRequested: true };
 }
 
-/** Rows still worth attempting, play count first — the tracks he actually listens to. */
+/**
+ * Rows still worth attempting: anything missing a number or carrying one from a
+ * superseded detector. Never-analysed rows go first — they can't be matched at all,
+ * where a stale row is merely imprecise — then the most-played, the tracks he
+ * actually listens to.
+ */
 function pendingRows(index, { playlistId, retryFailed, maxAttempts = MAX_ATTEMPTS }) {
   return index.tracks
-    .filter(t => !(t.bpm && t.camelot))
+    .filter(t => staleFields(t).length > 0)
     .filter(t => !playlistId || t.playlistIds?.includes(playlistId))
     .filter(t => retryFailed || (t.attempts || 0) < maxAttempts)
-    .sort((a, b) => (a.attempts || 0) - (b.attempts || 0) || (b.playCount || 0) - (a.playCount || 0));
+    .sort((a, b) => (isStale(a) ? 1 : 0) - (isStale(b) ? 1 : 0)
+      || (a.attempts || 0) - (b.attempts || 0)
+      || (b.playCount || 0) - (a.playCount || 0));
 }
 
 /**
@@ -496,7 +546,12 @@ export function startAnalysis(options = {}) {
     const index = readIndex();
     const row = index.tracks.find(t => t.id === id);
     if (!row) return;
-    Object.assign(row, patch);
+    const next = { ...patch };
+    // A key Spencer fixed by ear outranks the detector, now and on every later re-run.
+    if (row.keySource === 'manual') {
+      delete next.key; delete next.mode; delete next.camelot; delete next.confidence;
+    }
+    Object.assign(row, next);
     writeIndex(index);
   };
 
@@ -568,5 +623,8 @@ export function matchRows(index = readIndex()) {
       duration: t.duration,
       sourceUrl: t.sourceUrl,
       durationMismatch: t.durationMismatch || false,
+      keySource: t.keySource || null,
+      // Usable numbers from a superseded detector — ranked as normal, marked in the UI.
+      stale: isStale(t),
     }));
 }

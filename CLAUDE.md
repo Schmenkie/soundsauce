@@ -28,6 +28,16 @@ That's the whole product as of 2026-09-15. Everything else that used to be here 
 **Not deployed yet**: lock to tempo (Oct 26 2026), find a sample, the 4-pass Best separation (Nov 2 2026) and the beat-tracker `detectBPM` (Nov 3 2026, both uncommitted in the working tree — no new env vars) are local only; the live site is still `07b2be6`. It needs no new env vars; the helper side only needs `brew install rubberband` on this Mac.
 
 **Suggested next things**:
+0a. **Live sets are at `~/Downloads/Ableton/Projects/`** (not `~/Music/Ableton`, which only has
+   Factory Packs / User Library) — 27 sets, named by date. The Phase 1 spike is answered:
+   **Live 12 does write the song scale**, as a `<ScaleInformation><Root/><Name/></ScaleInformation>`
+   sibling of `<Grid>` and `<InKey>` directly under `<LiveSet>`, with `<Tempo><Manual Value=…>`
+   for the tempo. Root is a pitch class 0–11, Name indexes Live's scale list (0 Major, 1 Minor).
+   Spencer does set it: 10 of the 16 most recent sets are something other than the C-major
+   default (B minor, A# minor, D# minor, A major…). **The catch: root 0 / name 0 is both
+   "C major" and "never touched"** — treat that case as unset rather than filling the key in.
+   Tempos come out as 131.999908 and the like, so round for display and keep the precision for
+   the lock.
 0. **The playlist-first plan** — `docs/PLAN-playlist-first.md` (Nov 3 2026): Spencer's target BPM/key → his own playlist tracks that fit (± a few semitones) → preview → one click to stems locked to his project's tempo *and* key → `.als` with locators. Phases 0–4; start at Phase 0 (re-analyse the library with the new detector).
 1. **Section detector tuning** — it's an energy heuristic (see below). Judge it on real tracks over a week; the knobs are the band weights, the 0.2 novelty step, the p80 − 0.25 drop cut and the buildup rise threshold in `detectSections()`. Keep a few hand-labelled tracks as a fixture before tuning (the vault's `sections` with `sectionsSource: 'manual'` are exactly that).
 2. **Blob budget reality** — long tracks cost ~120–215 MB, not 55; consider not keeping the source upload.
@@ -79,7 +89,7 @@ That's the whole product as of 2026-09-15. Everything else that used to be here 
 | Icons | `lucide-react` (must stay in `package.json` deps — a missing entry broke Vercel builds in May 2026) |
 | Tempo lock | `rubberband` 4 + ffmpeg on the Mac, driven by the helper (`brew install rubberband`) |
 | Sample finder | Apple Music playlists via `osascript` → `~/Music/Remix Lab/library.json`; BPM + key computed by a resumable helper batch (yt-dlp → ffmpeg → `detect-worker.mjs`) |
-| Testing | Vitest (93 tests: DSP helpers, remix math, tempo lock, sample matching, a11y) + Playwright smoke tests (`e2e/smoke.spec.js`: routes, helper guide, sign-in dialog) |
+| Testing | Vitest (101 tests: DSP helpers, remix math, tempo lock, sample matching, library staleness, a11y) + Playwright smoke tests (`e2e/smoke.spec.js`: routes, helper guide, sign-in dialog) |
 | Deploy | Vercel (`vercel build --prod && vercel deploy --prebuilt --prod`) |
 
 ## Project Structure
@@ -108,6 +118,7 @@ audio-analyzer-pro/
 │   ├── bpm-bench.mjs            # Score detectBPM / detectBeats against the Rekordbox BPMs in key-truth.json (resumable)
 │   ├── library-check.mjs        # Score the sample finder's library.json against key-truth.json (whole pipeline, strict pairing)
 │   └── key-truth.json           # 117 tracks from ~/Desktop/Mixing Mersic with Rekordbox Camelot keys
+├── src/__tests__/libraryStale.test.js  # Detector versions: staleFields / isStale / indexStats (8 tests)
 ├── e2e/smoke.spec.js            # Playwright smoke tests (lab loads, /analyze redirect, settings, vault, calc, sample, guide, sign-in dialog)
 ├── src/
 │   ├── lib/
@@ -227,6 +238,19 @@ cloud-only. So BPM and key are computed here, track by track.
   it is 2,300 rows of listening history and costs nothing to rebuild. Re-syncing a playlist is
   one click — new rows arrive un-analysed, analysed rows keep their numbers, rows that left the
   playlist lose their membership but stay in the index.
+- **Detector versions decide what is stale** (`DETECTOR_VERSIONS = { bpm: 2, key: 1 }` in
+  `helper/library.mjs`). Every analysed row stores `detector: { bpm, key }`; **a row with no
+  `detector` field is read as `{ bpm: 1, key: 1 }`**, so bumping a constant re-queues every
+  older row with no wipe, no migration and no write to `library.json`. `staleFields(track)`
+  returns which numbers are missing or superseded and `isStale()` is "has usable numbers but
+  from an old detector". Three rules that matter: re-analysis recomputes **both** numbers (the
+  cost is the yt-dlp download and the audio is deleted, so there is nothing to reuse); a
+  version bump does **not** reset `attempts`, so permanently-failed rows stay out of the way;
+  and a key Spencer fixed by ear (`keySource: 'manual'`) is never stale and is never
+  overwritten by the batch. `indexStats()` reports `stale` and `todo` (= pending + stale);
+  `matchRows()` still returns stale rows with `stale: true`, so `/sample` keeps ranking
+  normally during a multi-hour re-run and marks those tempos with a `~`. Never-analysed rows
+  are queued ahead of stale ones — a row with no numbers cannot be matched at all.
 - **The batch** (`POST /library/analyse`, `GET /library/analyse`, `POST /library/analyse/stop`):
   per row — `yt-dlp ytsearch1:` search + download, ffmpeg decode to mono 44.1k, `detectBPM` +
   `detectKey`, write the numbers back, **delete the audio**. Nothing accumulates on disk.
@@ -460,7 +484,7 @@ node scripts/bpm-bench.mjs [--verbose]   # Score detectBPM against the same file
 node scripts/library-check.mjs           # Score the sample finder's library index against the same truth
 npm run build        # Production build to /dist (frontend only)
 npm run lint         # ESLint
-npm run test:run     # Vitest once (93 tests: DSP helpers, remix math, tempo lock, sample matching, a11y)
+npm run test:run     # Vitest once (101 tests: DSP helpers, remix math, tempo lock, sample matching, library staleness, a11y)
 npm run test:e2e     # Playwright smoke tests (needs dev server)
 vercel build --prod && vercel deploy --prebuilt --prod   # Deploy (includes /api functions)
 ```
@@ -524,6 +548,20 @@ The product is: *paste a link → stems · key · BPM · section labels.*
 - Lock to tempo is Lab-only: the Vault's "to live" has no lock option, because beat tracking needs the audio decoded. Also no "keep the pitch" toggle in the UI, though `planTempoLock({ semitones: 0 })` supports it.
 
 ## Completed
+
+- [x] **Phase 0 — detector versions + library re-analysis** (Nov 3 2026) — first phase of
+  `docs/PLAN-playlist-first.md`. The 541 rows analysed on Oct 27 all carried old-detector BPMs
+  and had to be redone without losing the index. Built `DETECTOR_VERSIONS` / `staleFields()` /
+  `isStale()` in `helper/library.mjs` (the design is under "Find a sample" above — absence of
+  a `detector` field means version 1, so the bump cost nothing and touched no file),
+  `indexStats()` gained `stale` + `todo`, `pendingRows()` queues never-analysed rows ahead of
+  stale ones, the batch's `commit()` refuses to overwrite a `keySource: 'manual'` key, and
+  `matchRows()` ships `stale` so `/sample` marks those tempos `~` and keeps ranking during the
+  run. 8 new vitest (101). **Measured on this Mac at concurrency 2: 3.8 s per track** (3.3 s
+  before the beat tracker, so well inside the plan's ~6 s threshold — the decode cap was not
+  needed), `/health` 0.91–0.98 s throughout, ETA ~2.4 h for all 2,289 rows. Concurrency 3 was
+  not tried. Verified in the browser: 50 freshly-measured rows show two-decimal tempos and no
+  mark, the 541 old ones show integers and a `~`.
 
 - [x] **Tempo detection fix** (Nov 3 2026) — Spencer: other sources say "Ain't That a Kick in the Head" is 132, the Lab said 130. Cause: `detectBPM` rounded an integer autocorrelation lag (10 ms hop), so it could only answer 127.7 / 130.4 / 133.3 near there, and it read most house at half time. `detectBPM` now wraps `detectBeats` (median beat gap, folded into [90, 180)). New `scripts/bpm-bench.mjs` (resumable: `--out` + `--budget`) scores against Rekordbox's BPMs already in `key-truth.json`: 26.5% → **90.6% within 0.5 BPM**. The Dean Martin FLAC now reads 132.45. Also fixed notes.txt printing BPM confidence ×100 ("2600%") and rounding a 142.86 tempo to 143. New `src/__tests__/tempoDetect.test.js` (4 tests → 93). Lint clean, build green. **Library rows analysed before today carry old-detector BPMs** — "retry"/re-run the `/sample` batch to refresh them (the octave fold made them usable, but many are ±2 BPM off).
 
