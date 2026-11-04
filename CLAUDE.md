@@ -17,7 +17,7 @@ That's the whole product as of 2026-09-15. Everything else that used to be here 
 
 ## Where Things Stand (handoff — updated 2026-09-15)
 
-**Deployed**: https://www.soundsauce.app runs `07b2be6` (the simplification) as of 2026-09-15. Deploy with `vercel build --prod && vercel deploy --prebuilt --prod` (CLI login `scurnow24-2856` was valid on Sep 14). The menubar app (`app.soundsauce.remix-menubar` LaunchAgent) supervises the helper on :7331.
+**Deployed**: https://www.soundsauce.app runs `e560fa4` (lock to tempo + find a sample), deployed 2026-10-28 — verified 2026-11-04 by matching the live asset hash (`index-1oWm-KaG.js`) against `.vercel/output/static/`. `origin/main` is at the same commit. Deploy with `vercel build --prod && vercel deploy --prebuilt --prod` (CLI login `scurnow24-2856` was valid on Sep 14). The menubar app (`app.soundsauce.remix-menubar` LaunchAgent) supervises the helper on :7331.
 
 **Daily workflow**: menubar dot green → Lab → Cmd+V a link (a DRM'd SoundCloud link → pick the YouTube result it offers) → FLAC in the Lab + `~/Music/Remix Lab/Sources/` → BPM / key chips + a first **sections** strip appear within seconds → Grab Vocals → auto-kept, in `/vault` → the **Stem Player** replaces the waveform, sections re-detected from the stems → fix any label by dragging / clicking → **To Live** → `~/Music/Remix Lab/Stems/<Artist - Title>/` (stems + `notes.txt` with the sections and bar numbers), or **Lock to tempo** → type your project BPM → stems rendered onto an exact grid in `…/<Artist - Title> - locked <bpm>/`, drop them at 1|1|1 with Warp off → `/calc` if the key needs moving.
 
@@ -25,7 +25,7 @@ That's the whole product as of 2026-09-15. Everything else that used to be here 
 - 2026-09-15: **"I just want a tool that gives me stems, what key, bpm, and labels for the different sections of the song."** Keep: stems, Stem Player, Calculator, Vault (with "mixes with"). Cut: the preset / recreate flow, Anatomy, Vocal Chop Kit, Notes, tags, 4-stem re-separate from the Vault, batch grab. Sections: auto-detect then edit, DJ vocabulary, shown on the Lab timeline; once stems are ready the Stem Player is the only timeline.
 - 2026-09-14: single user, local helper, password-gated GPU. No analytics. Ableton only.
 
-**Not deployed yet**: lock to tempo (Oct 26 2026), find a sample, the 4-pass Best separation (Nov 2 2026) and the beat-tracker `detectBPM` (Nov 3 2026, both uncommitted in the working tree — no new env vars) are local only; the live site is still `07b2be6`. It needs no new env vars; the helper side only needs `brew install rubberband` on this Mac.
+**Not deployed yet**: the seven commits after `e560fa4` — the 4-pass Best separation (Nov 2), the beat-tracker `detectBPM`, detector-versioned library re-analysis, the project target + Live-set import, free pitched previews, and project fit (key + tempo), all Nov 3 2026. They are committed on local `main` but **not pushed and not deployed**. No new env vars; the helper side needs `brew install rubberband` (present on this Mac, `canLock`/`canPreview` true).
 
 **Suggested next things**:
 0a. **Live sets are at `~/Downloads/Ableton/Projects/`** (not `~/Music/Ableton`, which only has
